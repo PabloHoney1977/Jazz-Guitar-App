@@ -60,8 +60,17 @@ push_dev() {
 
 case "$MODE" in
   start)
-    git fetch -q origin "$BRANCH" main 2>/dev/null
-    git rev-parse -q --verify "origin/$BRANCH" >/dev/null || exit 0
+    git remote get-url origin >/dev/null 2>&1 || exit 0
+    git fetch -q origin 2>/dev/null
+    # The repo's default branch (main, master, …) — what dev is created from.
+    git remote set-head origin -a >/dev/null 2>&1
+    BASE=$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null); BASE=${BASE:-origin/main}
+    if ! git rev-parse -q --verify "origin/$BRANCH" >/dev/null; then
+      # First session in this repo since the workflow was adopted: create dev.
+      git rev-parse -q --verify "$BASE" >/dev/null || exit 0
+      git push -q origin "$BASE:refs/heads/$BRANCH" 2>/dev/null && git fetch -q origin "$BRANCH" 2>/dev/null ||
+        { say "Couldn't create the shared '$BRANCH' branch on GitHub; staying on '$(current)'."; exit 0; }
+    fi
     cur=$(current)
     if [ "$cur" = "$BRANCH" ]; then
       # Catch up with what other sessions pushed, if that's a clean fast-forward.
@@ -70,11 +79,11 @@ case "$MODE" in
     elif dirty; then
       say "Stayed on '$cur': uncommitted changes. The shared work branch is '$BRANCH'."
     elif [ "$(git rev-list --count "origin/$BRANCH..HEAD" 2>/dev/null || echo 1)" != 0 ] &&
-         [ "$(git rev-list --count "origin/main..HEAD" 2>/dev/null || echo 1)" != 0 ]; then
+         [ "$(git rev-list --count "$BASE..HEAD" 2>/dev/null || echo 1)" != 0 ]; then
       say "Stayed on '$cur': it has commits that '$BRANCH' lacks. Merge them into '$BRANCH' when ready."
     else
       git checkout -q -B "$BRANCH" "origin/$BRANCH" 2>/dev/null &&
-        say "Switched from '$cur' to the shared '$BRANCH' branch, so this session continues the last one. Work, commit and push here; landing on main still needs the user's OK."
+        say "Switched from '$cur' to the shared '$BRANCH' branch, so this session continues the last one. Work, commit and push here; landing on ${BASE#origin/} still needs the user's OK."
     fi
     ;;
   stop)
