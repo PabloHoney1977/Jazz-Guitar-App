@@ -797,7 +797,7 @@ const IPHONE14 = {
       await page.waitForTimeout(400);
 
       const sheetText = await page.evaluate(() => document.body.innerText);
-      ok('upgrade sheet contains pricing ($14.99)', sheetText.includes('14.99'),
+      ok('upgrade sheet contains pricing ($19.99)', sheetText.includes('19.99'),
          'upgrade sheet did not appear or lacks price text');
       ok('upgrade sheet contains unlock action', /unlock|upgrade/i.test(sheetText));
 
@@ -866,7 +866,7 @@ const IPHONE14 = {
         });
         await page.waitForTimeout(400);
         const body = await page.evaluate(() => document.body.innerText);
-        ok('locked form chip opens the paywall', body.includes('14.99'),
+        ok('locked form chip opens the paywall', body.includes('19.99'),
            'upgrade sheet did not appear after tapping a locked form');
         const formAfter = await page.evaluate(() => localStorage.getItem('jg-form'));
         ok('locked form chip does not switch the progression', formBefore === formAfter,
@@ -1113,7 +1113,7 @@ const IPHONE14 = {
       await ctx.close();
     });
 
-    await test('Test 29: paywall shows the store price, not a hardcoded $14.99', async () => {
+    await test('Test 29: paywall shows the store price, not a hardcoded fallback', async () => {
       const { page, ctx, jsErrors } = await freshPage({
         storage: { 'jg-level': 'essentials', 'jg-ear-intro': '1' },
       });
@@ -1141,7 +1141,7 @@ const IPHONE14 = {
       await page.waitForTimeout(400);
       const text = await page.evaluate(() => document.body.innerText);
       ok('paywall button shows the store price', text.includes('Unlock Pro — 14,99 €'), text.slice(0, 200));
-      ok('no stray $14.99 once the store price is known', !text.includes('$14.99'));
+      ok('no stray $19.99 once the store price is known', !text.includes('$19.99'));
       ok('store price cached for offline launches',
         (await page.evaluate(() => localStorage.getItem('jg-pro-price'))) === '14,99 €');
       ok('no JS errors', jsErrors.filter(e => !isNoise(e)).length === 0, jsErrors.join(' | '));
@@ -1201,10 +1201,10 @@ const IPHONE14 = {
         if (btn) btn.click();
       });
       await page.waitForTimeout(400);
-      const sheetOpen = await page.evaluate(() => document.body.innerText.includes('14.99'));
+      const sheetOpen = await page.evaluate(() => document.body.innerText.includes('19.99'));
       ok('upgrade sheet opened (precondition)', sheetOpen);
       await fireBack();
-      ok('back closes the upgrade sheet', await page.evaluate(() => !document.body.innerText.includes('14.99')));
+      ok('back closes the upgrade sheet', await page.evaluate(() => !document.body.innerText.includes('19.99')));
       ok('back that closed a sheet stays on the same tab', !(await onGuide()));
       ok('closing a sheet with back does not exit', await page.evaluate(() => window.__exited) === 0);
 

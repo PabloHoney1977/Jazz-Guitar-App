@@ -28,10 +28,10 @@ function loadPrice(store = {}) {
   return ctx.api;
 }
 
-test('falls back to $14.99, then uses the store price and caches it', () => {
+test('falls back to $19.99, then uses the store price and caches it', () => {
   const store = {};
   const p = loadPrice(store);
-  assert.equal(p.proPrice(), '$14.99');
+  assert.equal(p.proPrice(), '$19.99');
   assert.equal(p.setProPrice('14,99 €'), true);
   assert.equal(p.proPrice(), '14,99 €');
   assert.equal(store['jg-pro-price'], '14,99 €');
@@ -44,8 +44,8 @@ test('ignores junk price strings', () => {
   assert.equal(p.setProPrice(''), false);
   assert.equal(p.setProPrice(null), false);
   assert.equal(p.setProPrice('x'.repeat(40)), false);
-  assert.equal(p.proPrice(), '$14.99');
-  assert.equal(loadPrice({ 'jg-pro-price': 'y'.repeat(40) }).proPrice(), '$14.99');
+  assert.equal(p.proPrice(), '$19.99');
+  assert.equal(loadPrice({ 'jg-pro-price': 'y'.repeat(40) }).proPrice(), '$19.99');
 });
 
 test('every paywall button and the pricing tour step read proPrice()', () => {

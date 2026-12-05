@@ -7,7 +7,7 @@
 //
 // It doubles as the canonical FREEMIUM GATING MATRIX. Spec (from CLAUDE.md):
 //
-//   FREE (Essentials)              PRO ($14.99)
+//   FREE (Essentials)              PRO ($19.99)
 //   ─────────────────────────────  ─────────────────────────────────────────
 //   Shell voicings only            Drop 2 / Drop 3 / Drop 2+4 / 2+3 / Rootless
 //   Major ii–V–I only              minor ii–V–i, jazz/minor blues, tritone sub,
@@ -98,7 +98,7 @@ test('FREE affordances are NOT over-gated (anti-crippling guards)', () => {
 test('web/PWA build cannot hand out Pro (public GitHub Pages copy)', () => {
   // The repo is public and served on Pages, so anyone can load the web build.
   // Every free-Pro path there must be armed by ?dev=1 first, or the browser
-  // copy becomes a free edition of the $14.99 product.
+  // copy becomes a free edition of the $19.99 product.
   assert.ok(has("localStorage.setItem('jg-dev','1')") && has("const DEV_UNLOCK="),
     'DEV_UNLOCK opt-in flag missing');
   assert.ok(has('if(!DEV_UNLOCK){') && has("track('upgrade.web'"),
