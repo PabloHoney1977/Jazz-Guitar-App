@@ -313,7 +313,7 @@ const IAP=(()=>{
 // Every label reads proPrice(). It starts from the last price the store
 // reported (cached so an offline launch is still right), falls back to the
 // US list price, and the App refreshes it from RevenueCat on every launch.
-const PRO_PRICE_FALLBACK='$14.99';
+const PRO_PRICE_FALLBACK='$19.99';
 let PRO_PRICE=(()=>{const v=safeLS('jg-pro-price','');return v&&v.length<=16?v:PRO_PRICE_FALLBACK;})();
 function proPrice(){return PRO_PRICE;}
 function setProPrice(p){

@@ -80,7 +80,7 @@ const GOALS = [
   'Find a chord voicing I can play immediately',
   'Learn one new concept — just do one Guide stage',
   'Practice recognizing intervals by ear for a few minutes',
-  'See what Pro unlocks and decide if $14.99 is worth it',
+  'See what Pro unlocks and decide if $19.99 is worth it',
   'Change the key so it matches a song I am trying to play',
   'Just explore — not sure what this app does yet',
   'Keep my streak alive with a quick 5-minute practice',
@@ -169,7 +169,7 @@ async function getDOMState(page) {
     const buttons = Array.from(document.querySelectorAll('button'))
       .map(b => b.textContent?.trim()).filter(t => t && t.length < 50 && t.length > 0).slice(0, 25);
     const lockCount    = buttons.filter(b => b.includes('\u{1F512}')).length;
-    const upgradeOpen  = document.body.innerText.includes('14.99') && document.body.innerText.includes('Pro');
+    const upgradeOpen  = document.body.innerText.includes('19.99') && document.body.innerText.includes('Pro');
     const earRevealed  = !!document.querySelector('[data-tour="ear-choices"] button[disabled]');
     const earChoices   = document.querySelectorAll('[data-tour="ear-choices"] button:not([disabled])').length;
     const svgPresent   = document.querySelectorAll('svg').length > 0;
@@ -667,7 +667,7 @@ async function llmSynthesize(sessions, codeFindings, reportDir) {
 
   const prompt = `You are a UX researcher and mobile app QA analyst reviewing simulated user sessions for "Archtone" — a freemium iOS app that teaches jazz guitar harmony to adult guitarists. The app has 5 tabs: Guide (learning path), Keys (diatonic chords), Chords (any chord), Play (backing track), and Ear Training.
 
-Freemium model: Essentials (free) gets shell voicings + major ii-V-I + basic ear training. Pro ($14.99 one-time) unlocks everything.
+Freemium model: Essentials (free) gets shell voicings + major ii-V-I + basic ear training. Pro ($19.99 one-time) unlocks everything.
 
 Here are ${sessions.length} simulated user sessions at different experience levels and journey stages:
 
