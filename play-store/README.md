@@ -54,7 +54,7 @@ the listing shows the product at full strength.
 >
 > **Practical details.** Works completely offline — there is nothing to log into
 > and no account to make. No ads. No subscription: the app is free, and a single
-> $14.99 purchase unlocks everything, once, forever.
+> one-time purchase unlocks everything, forever.
 >
 > Chord changes only — no melodies, lyrics or recordings of copyrighted songs.
 
@@ -85,7 +85,7 @@ RevenueCat's docs rather than taking this note as settled.
 
 Category: **Reference / Education**. No violence, sexuality, profanity, gambling,
 drugs, or user-generated content. No location sharing, no user-to-user
-communication. Digital purchases: **yes** ($14.99 non-consumable). Expected
+communication. Digital purchases: **yes** ($19.99 non-consumable). Expected
 outcome: Everyone / PEGI 3.
 
 Other declarations: no ads · target audience 13+ (or 18+, it makes no practical
@@ -118,7 +118,7 @@ charged.
    JSON key as `GCLOUD_SERVICE_ACCOUNT_CREDENTIALS` in a Codemagic variable group
    named **`google_play_credentials`**.
 4. **Create the app in Play Console** and add `pro_unlock` as a **one-time
-   product** at $14.99, matching the App Store product ID exactly.
+   product** at $19.99, matching the App Store product ID exactly.
 5. **RevenueCat**: add the Play app to the **same project**, attach the Play
    `pro_unlock` to the **same `pro` entitlement**, then paste the public
    `goog_…` key into `ANDROID_KEY` in `app.js`. Until that key is set, the
