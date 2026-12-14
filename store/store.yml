@@ -4,7 +4,7 @@
 
 app:
   ios_bundle_id: com.pablohoney.jazzguitarlab   # never changes — pre-rename ID on purpose
-  android_package:                              # not on Google Play yet
+  android_package: com.pablohoney.jazzguitarlab # live on Google Play (confirmed 2026-12-14)
 
 ios:
   version: "2.1"                 # NEXT release (theme follows the phone). 2.0 must be released before touching 2.1.
