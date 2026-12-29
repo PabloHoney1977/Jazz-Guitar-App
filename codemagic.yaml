@@ -127,9 +127,9 @@ workflows:
 
     publishing:
       app_store_connect:
-        api_key: $APP_STORE_CONNECT_PRIVATE_KEY     # set in Codemagic dashboard
-        key_id: $APP_STORE_CONNECT_KEY_IDENTIFIER   # set in Codemagic dashboard
-        issuer_id: $APP_STORE_CONNECT_ISSUER_ID     # set in Codemagic dashboard
+        # Logs in through the team's "Codemagic CI" integration (above), like the earlier steps: no per-app
+        # copy of the Apple key needed. Only CERTIFICATE_PRIVATE_KEY still comes from the variable group.
+        auth: integration
         submit_to_testflight: true
         submit_to_app_store: false   # flip to true when ready for production
 
