@@ -7,7 +7,7 @@ app:
   android_package: com.pablohoney.jazzguitarlab # live on Google Play (confirmed 2026-12-14)
 
 ios:
-  version: "2.1"                 # NEXT release (theme follows the phone). 2.0 must be released before touching 2.1.
+  version: "2.1"                 # NEXT release (share card, live price, theme). 2.0 went live 2026-10-25, so 2.1 is clear to go.
   copyright: 2026 Highland Music LLC
   primary_category: MUSIC
   secondary_category: EDUCATION
@@ -16,7 +16,7 @@ ios:
   uses_idfa: false
 
 urls:
-  support_url: https://highlandmusicapps.com/TODO
+  support_url: https://highlandmusicapps.com/support.html
   marketing_url: https://highlandmusicapps.com/
   privacy_url: https://highlandmusicapps.com/privacy.html
 
@@ -33,6 +33,43 @@ listings:
     keywords: TODO
     promotional_text: ""
     description: |
-      TODO — filled by `fastlane ios import`
+      ARCHTONE — jazz guitar, finally made learnable.
+
+      Every guitarist hits the same wall: the same open chords, the same
+      pentatonic box, and no idea why the pros sound so much richer. The
+      answer is jazz harmony — and Archtone is the step-by-step way in, built
+      for guitarists who already play, not for absolute beginners.
+
+      No sheet music. No dry drills. Just the chords, theory, and ear skills
+      that change how you hear and play every style — jazz, blues, funk,
+      R&B, and pop.
+
+      WHAT YOU'LL LEARN
+      • Real voicings — shell, drop 2, drop 3, rootless — and where they
+        live on the neck
+      • Why progressions work, so you can build and reharmonize them yourself
+      • Comping and soloing over ii-V-I, jazz blues, and real standards
+      • A trained ear — recognize intervals, chords, and cadences by sound
+
+      WHAT'S INSIDE
+      • A guided path from your first voicings to playing full standards
+      • A play-along band — walking bass, ride, and comping — at any tempo,
+        in any key
+      • A chord & scale explorer for the entire fretboard
+      • Ear training that grows with you
+      • Practice streaks and progress tracking to keep the habit going
+
+      FREE TO START
+      Begin with Essentials free: core voicings, major ii-V-I, and ear
+      training. Unlock everything with a one-time Pro purchase — all
+      voicings, every practice form, five jazz standards, full ear training,
+      and Favorites. One payment. No subscription, ever.
+
+      Whether you're a rock player tired of the pentatonic box, a blues
+      player who wants richer chords, or someone who's always been curious
+      about jazz — Archtone meets you where you are and takes you somewhere new.
     release_notes: |
-      Archtone now follows your phone's light or dark setting. You can still pick Light or Dark yourself in the ··· menu.
+      • Share your streak: after three days in a row, send friends a card of your practice streak from the ··· menu.
+      • Archtone now follows your phone's light or dark setting. You can still pick Light or Dark yourself in the ··· menu.
+      • Practice reminders no longer arrive on a day you've already practiced.
+      • The Pro price now shows in your own currency.
