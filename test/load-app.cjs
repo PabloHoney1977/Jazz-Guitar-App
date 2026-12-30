@@ -15,7 +15,7 @@ const APP = path.join(__dirname, '..', 'app.js');
 const CAPTURE_NAMES = [
   // functions
   'getChordTones', 'getExtTones', 'getRootlessTones',
-  'calcVoicing', 'calcFingering', 'getScalePos', 'getArpPos', 'getParentRoot', 'nn',
+  'calcVoicing', 'calcFingering', 'getScalePos', 'getArpPos', 'getParentRoot', 'nn', 'toneName',
   'pedalDir',
   // data tables
   'INTERVALS', 'DNAMES', 'RL_DNAMES', 'EXT_TYPES', 'CHORD_SCALES', 'INT_NAMES',

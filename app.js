@@ -598,8 +598,24 @@ const getChordTones=(root,q)=>INTERVALS[q].map(i=>(root+i)%12);
 const getExtTones=(root,extType)=>extType.iv.map(i=>(root+i)%12);
 const getRootlessTones=(root,q)=>{const t=getChordTones(root,q);return[(root+2)%12,t[1],t[2],t[3]];};
 
+// Spell a chord tone from its chord's root, so C7's b7 is Bb and D7's 3 is F#.
+// The degree fixes the letter; the pitch fixes the accidental. Spellings the
+// app avoids everywhere (Cb, Fb, E#, B#, doubles) fall back to the plain name.
+const LETTERS='CDEFGAB', LETTER_PC=[0,2,4,5,7,9,11];
+const toneName=(pc,rootName,degName)=>{
+  if(!degName||degName==='R') return degName?rootName:nn(pc,0);
+  const plain=(rootName.includes('b')||rootName==='F'?N_FLAT:N_SHARP)[pc];
+  const deg=parseInt(degName.replace(/^\D+/,''),10);
+  if(!deg) return plain;
+  const li=(LETTERS.indexOf(rootName[0])+deg-1)%7;
+  const acc=((pc-LETTER_PC[li]+18)%12)-6;
+  const name=LETTERS[li]+({'-1':'b','0':'','1':'#'}[acc]);
+  return Math.abs(acc)>1||['Cb','Fb','E#','B#'].includes(name)?plain:name;
+};
+
+// keyIdx: a number spells by key; a root name ('C', 'Bb') spells by chord.
 const noteForDot=(mode,degName,pc,keyIdx)=>{
-  const note=nn(pc,keyIdx);
+  const note=typeof keyIdx==='string'?toneName(pc,keyIdx,degName):nn(pc,keyIdx);
   if(mode==='note') return note;
   if(mode==='both') return note+(degName?'/'+degName:'');
   return degName; // interval + finger both show interval name (finger overrides in ChordBox/NeckSVG)
@@ -3496,6 +3512,7 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
     return voiceMidi(chords[en],bt,bsi,invIdx);
   });
 
+  const acRootName=nn(ac.rootPC,form==='custom'?ac.rootPC:keyIdx);
   const arpPos=useMemo(()=>getArpPos(ac.tones),[activeChordIdx,keyIdx,form,customProg]);
   // Effective voicing type/strSet for the currently selected bar
   const barVT=barVTypes[safeBarIdx]||null;
@@ -4619,7 +4636,7 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
     // Dot mode toggle — always visible so you can change notation during playback
     setDotMode?e(DotModeToggle,{dotMode,setDotMode}):null,
     // Neck
-    e(ScrollNeck,{arpPos,highlight,scalePos,extraDots:gtDots,degNames:ac.dnames,dotMode,dotKeyIdx:keyIdx,marginBottom:level==='essentials'?12:0}),
+    e(ScrollNeck,{arpPos,highlight,scalePos,extraDots:gtDots,degNames:ac.dnames,dotMode,dotKeyIdx:acRootName,marginBottom:level==='essentials'?12:0}),
     // Scale + guide-tone controls (full mode only)
     level==='pro'&&e('div',{style:{display:'flex',gap:6,flexWrap:'wrap',alignItems:'center',
       padding:'6px 10px',background:BG2,border:'1px solid '+BORDER,borderTop:'none',
@@ -4742,7 +4759,7 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
                   e(ChordBox,{key:ii,voicing:activeVoicings[ii],strings:sh.s,tones:ac.tones,
                     degNames:ac.dnames,invLabel:sh.lbl+' ('+sh.root+')',bassLabel:'bass: R',
                     selected:invIdxs[safeBarIdx]===ii,dotMode,
-                    dotKeyIdx:form==='custom'?ac.rootPC:keyIdx,onClick:()=>pick(ii)
+                    dotKeyIdx:acRootName,onClick:()=>pick(ii)
                   })
                 )
               :activeVT==='rootless'
@@ -4754,7 +4771,7 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
                       invLabel:activeRlTones?cfg.lbl+' ('+cfg.strs+')':cfg.lbl+' ('+cfg.root+')',
                       bassLabel:activeRlTones?'no root':'bass: R',
                       selected:invIdxs[safeBarIdx]===ii,dotMode,
-                      dotKeyIdx:form==='custom'?ac.rootPC:keyIdx,onClick:()=>pick(ii)
+                      dotKeyIdx:acRootName,onClick:()=>pick(ii)
                     })
                   )
                 :activeDropD.inv.map((inv,ii)=>
@@ -4763,7 +4780,7 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
                       invLabel:ii===0?'Root pos.':ac.dnames[inv.bassIdx]+' bass',
                       bassLabel:ii===0?'bass: '+ac.dnames[inv.bassIdx]:null,
                       selected:invIdxs[safeBarIdx]===ii,dotMode,
-                      dotKeyIdx:form==='custom'?ac.rootPC:keyIdx,onClick:()=>pick(ii)
+                      dotKeyIdx:acRootName,onClick:()=>pick(ii)
                     })
                   )
           );
@@ -4831,7 +4848,8 @@ function CustomChordView({customRoot,setCustomRoot,customTypeIdx,setCustomTypeId
   const customScalePos=useMemo(()=>customActiveScale?getScalePos(customRoot,customActiveScale.iv,tones):[]
     ,[scaleHintCustom,customRoot,customTypeIdx,extOpt]); // eslint-disable-line react-hooks/exhaustive-deps
   // Build chord name using enharmonic spelling matching the root (Ab not G#, Bb not A#)
-  const chordName=nn(customRoot,customRoot)+baseType.sym+(extDef?extDef.sym:'');
+  const rootName=nn(customRoot,customRoot);
+  const chordName=rootName+baseType.sym+(extDef?extDef.sym:'');
 
   // Audio preview for the root/type/extension selectors — mirrors the diatonic
   // chord cards, which play a shell voicing on tap. Computed from the passed
@@ -5059,7 +5077,7 @@ function CustomChordView({customRoot,setCustomRoot,customTypeIdx,setCustomTypeId
       tones.map((t,i)=>
         e('span',{key:i,style:{display:'flex',alignItems:'center',gap:5,fontSize:'0.76rem',color:TCT[i]}},
           e('span',{style:{width:8,height:8,borderRadius:'50%',background:TC[i],display:'inline-block',flexShrink:0}}),
-          degNames[i]+'='+nn(t,customRoot)
+          degNames[i]+'='+toneName(t,rootName,degNames[i])
         )
       )
     ),
@@ -5140,7 +5158,7 @@ function CustomChordView({customRoot,setCustomRoot,customTypeIdx,setCustomTypeId
     // Neck (with dot-mode toggle inside) — hidden when no shape exists, so the
     // notice below isn't sitting under an empty fretboard that looks broken.
     noDropShape?null:e('div',{style:{border:'1px solid '+BORDER,borderRadius:6,overflow:'hidden',marginBottom:10}},
-      e(ScrollNeck,{arpPos,highlight,scalePos:customScalePos,degNames,dotMode,dotKeyIdx:customRoot}),
+      e(ScrollNeck,{arpPos,highlight,scalePos:customScalePos,degNames,dotMode,dotKeyIdx:rootName}),
       vtypeNote?e('div',{style:{borderTop:'1px solid '+BORDER,padding:'6px 10px',background:BG2}},vtypeNote):null,
       // Scale overlay + dot mode sit here, under the neck: both only change what
       // the fretboard draws, so they belong beside it rather than gating access
@@ -5169,7 +5187,7 @@ function CustomChordView({customRoot,setCustomRoot,customTypeIdx,setCustomTypeId
           e(ChordBox,{key:i,voicing:allVoicings[i],strings:setsData[safeSSIdx].s,
             tones,degNames,invLabel:i===0?'Root pos.':degNames[inv.bassIdx]+' bass',
             bassLabel:i===0?'bass: '+degNames[inv.bassIdx]:null,
-            selected:invIdx===i,onClick:()=>setInvIdx(i),dotMode,dotKeyIdx:customRoot})
+            selected:invIdx===i,onClick:()=>setInvIdx(i),dotMode,dotKeyIdx:rootName})
         )
       ):null,
     vType==='shell'?e('div',null,
@@ -5177,14 +5195,14 @@ function CustomChordView({customRoot,setCustomRoot,customTypeIdx,setCustomTypeId
         shellsA.map(x=>
           e(ChordBox,{key:x.i,voicing:x.v,strings:x.sh.s,tones,degNames,
             invLabel:x.sh.lbl,bassLabel:'bass: '+degNames[x.sh.bassIdx]+' ('+x.sh.root+')',
-            selected:safeShellIdx===x.i,onClick:()=>setShellIdx(x.i),dotMode,dotKeyIdx:customRoot})
+            selected:safeShellIdx===x.i,onClick:()=>setShellIdx(x.i),dotMode,dotKeyIdx:rootName})
         )
       ),
       e(DiagSection,{title:'Form B — adjacent strings'},
         shellsB.map(x=>
           e(ChordBox,{key:x.i,voicing:x.v,strings:x.sh.s,tones,degNames,
             invLabel:x.sh.lbl,bassLabel:'bass: '+degNames[x.sh.bassIdx]+' ('+x.sh.root+')',
-            selected:safeShellIdx===x.i,onClick:()=>setShellIdx(x.i),dotMode,dotKeyIdx:customRoot})
+            selected:safeShellIdx===x.i,onClick:()=>setShellIdx(x.i),dotMode,dotKeyIdx:rootName})
         )
       )
     ):null

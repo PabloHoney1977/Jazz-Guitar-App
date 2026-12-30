@@ -96,6 +96,29 @@ test('nn — sharp keys vs flat keys', () => {
   assert.equal(JG.nn(0, 0), 'C');
 });
 
+test('toneName — chord tones are spelled from the chord root', () => {
+  const spell = (root, id) => {
+    const ty = JG.EXT_TYPES.find((x) => x.id === id);
+    const rn = JG.nn(root, root);
+    return ty.iv.map((i, k) => JG.toneName((root + i) % 12, rn, ty.dn[k])).join(' ');
+  };
+  assert.equal(spell(0, 'dom7'), 'C E G Bb');    // the Chords tab default; used to say A#
+  assert.equal(spell(0, 'm7'), 'C Eb G Bb');
+  assert.equal(spell(7, 'm7'), 'G Bb D F');
+  assert.equal(spell(2, 'dom7'), 'D F# A C');
+  assert.equal(spell(4, 'dom7'), 'E G# B D');
+  assert.equal(spell(5, 'm7b5'), 'F Ab B Eb');   // Cb is shown as B on purpose
+  assert.equal(spell(0, '7alt'), 'C E Bb D#');   // a #9 is a sharp, beside a flat 7
+  assert.equal(spell(6, 'maj7'), 'F# A# C# F');  // no E#
+  // Every tone, on every root and type, must still name the right pitch.
+  const PC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+  for (let root = 0; root < 12; root++) for (const ty of JG.EXT_TYPES) ty.iv.forEach((iv, k) => {
+    const n = JG.toneName((root + iv) % 12, JG.nn(root, root), ty.dn[k]);
+    const got = (PC[n[0]] + (n[1] === '#' ? 1 : n[1] === 'b' ? 11 : 0)) % 12;
+    assert.equal(got, (root + iv) % 12, `${JG.nn(root, root)}${ty.sym} ${ty.dn[k]} spelled ${n}`);
+  });
+});
+
 test('nn — octave wrap and negatives', () => {
   assert.equal(JG.nn(12, 0), 'C');
   assert.equal(JG.nn(13, 0), 'C#');
