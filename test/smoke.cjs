@@ -1219,6 +1219,30 @@ const IPHONE14 = {
       await ctx.close();
     });
 
+    // ── Test 31: a finger swipe scrolls the page ─────────────────────────────
+    // Uses real touch input. window.scrollTo() kept working while Android users
+    // could not scroll at all, so a scripted scroll cannot catch that bug.
+    await test('Test 31: a finger swipe scrolls every long tab', async () => {
+      const { page, ctx } = await freshPage();
+      const cdp = await ctx.newCDPSession(page);
+      for (const id of ['guide', 'diatonic', 'custom', 'iivi']) {
+        await page.locator(`[data-tour="nav-${id}"]`).click({ timeout: 5000 });
+        await page.waitForTimeout(400);
+        await page.evaluate(() => window.scrollTo(0, 0));
+        const room = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
+        ok(`${id}: page is long enough to scroll (precondition)`, room > 100, `room=${room}`);
+        const at = (type, y) => cdp.send('Input.dispatchTouchEvent',
+          { type, touchPoints: y == null ? [] : [{ x: 200, y }] });
+        await at('touchStart', 600);
+        for (let y = 575; y >= 300; y -= 25) { await at('touchMove', y); await page.waitForTimeout(16); }
+        await at('touchEnd');
+        await page.waitForTimeout(300);
+        const y = await page.evaluate(() => window.scrollY);
+        ok(`${id}: a swipe scrolls the page`, y > 50, `scrollY=${y}`);
+      }
+      await ctx.close();
+    });
+
   } finally {
     await browser.close();
     server.close();
