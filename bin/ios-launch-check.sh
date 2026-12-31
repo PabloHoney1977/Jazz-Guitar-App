@@ -10,10 +10,11 @@ xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
   || { grep -E "error:" "$OUT/build.log" | head -20; tail -20 "$OUT/build.log"; exit 1; }
 APP=$(find "$OUT/dd/Build/Products" -maxdepth 2 -name App.app | head -1)
 UDID=$(xcrun simctl list devices available -j | python3 -c '
-import json, sys
+import json, re, sys
 d = json.load(sys.stdin)["devices"]
 rt = [r for r in d if ".iOS-" in r and any("iPhone" in x["name"] for x in d[r])]
-rt.sort(key=lambda r: [int(n) for n in r.split(".iOS-")[1].split("-")])
+# Some runtime ids carry a device suffix after the version, so read only the numbers.
+rt.sort(key=lambda r: [int(n) for n in re.match(r"[0-9]+(-[0-9]+)*", r.split(".iOS-")[1]).group().split("-")])
 print(next(x["udid"] for x in d[rt[-1]] if "iPhone" in x["name"]))')
 xcrun simctl list devices | grep "$UDID"
 xcrun simctl boot "$UDID" || true
