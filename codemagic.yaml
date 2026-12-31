@@ -167,7 +167,7 @@ workflows:
     instance_type: mac_mini_m2
     environment:
       node: v22
-      xcode: latest
+      xcode: 26.6   # versions before 2.1 don't open when built with Xcode 27
     scripts:
       - name: Update from the released version
         script: bin/ios-upgrade-check.sh
