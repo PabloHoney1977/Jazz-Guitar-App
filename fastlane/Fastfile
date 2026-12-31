@@ -173,14 +173,18 @@ platform :ios do
     out["versions"] = asc_get("v1/apps/#{id}/appStoreVersions?limit=4&filter[platform]=IOS")["data"].map do |v|
       a = v["attributes"]
       locs = asc_get("v1/appStoreVersions/#{v['id']}/appStoreVersionLocalizations")["data"].map do |l|
-        sets = asc_get("v1/appStoreVersionLocalizations/#{l['id']}/appScreenshotSets?include=appScreenshots")["data"].map do |s|
-          [s["attributes"]["screenshotDisplayType"], (s.dig("relationships", "appScreenshots", "data") || []).size]
+        sets = asc_get("v1/appStoreVersionLocalizations/#{l['id']}/appScreenshotSets")["data"].map do |s|
+          shots = asc_get("v1/appScreenshotSets/#{s['id']}/appScreenshots")["data"].map { |x| x["attributes"] }
+          [s["attributes"]["screenshotDisplayType"], shots.map { |x| "#{x['fileName']} #{x.dig('assetDeliveryState', 'state')}" }]
         end
         l["attributes"].merge("screenshots" => sets.to_h)
       end
       build = asc_get("v1/appStoreVersions/#{v['id']}/build")["data"]
+      # Yes/no only: the values are private and this output lands in a build log.
+      contact = (asc_get("v1/appStoreVersions/#{v['id']}/appStoreReviewDetail")["data"] || {})["attributes"] || {}
+      contact = %w[contactFirstName contactLastName contactPhone contactEmail notes].to_h { |k| [k, contact[k].to_s != ""] }
       a.slice("versionString", "appStoreState", "appVersionState", "releaseType", "createdDate", "copyright")
-       .merge("build" => (build.dig("attributes", "version") if build.is_a?(Hash)), "localizations" => locs)
+       .merge("build" => (build.dig("attributes", "version") if build.is_a?(Hash)), "review_details_filled" => contact, "localizations" => locs)
     end
     out["app_info"] = asc_get("v1/apps/#{id}/appInfos?include=primaryCategory,secondaryCategory")["data"].map do |i|
       { "state" => i["attributes"]["state"] || i["attributes"]["appStoreState"],
