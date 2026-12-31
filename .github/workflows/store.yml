@@ -16,7 +16,7 @@ on:
         default: check
         options:
           - check
-          - ios import screenshots:true
+          - ios pull screenshots:true
           - ios status
           - ios metadata
           - ios submit
@@ -26,7 +26,7 @@ on:
     paths: ["store/**", "fastlane/**"]
 
 permissions:
-  contents: write   # only "import" writes: it commits the refreshed store.yml/screenshots back to the branch it ran on
+  contents: write   # only "pull" writes: it commits the refreshed store.yml/screenshots back to the branch it ran on
 
 concurrency:
   group: store-${{ github.ref }}
@@ -54,7 +54,7 @@ jobs:
         # $LANE is word-split on purpose ("ios submit" → two args); it only ever holds a value from the list above.
         run: bundle exec fastlane $LANE
       - name: Commit imported listing
-        if: startsWith(inputs.lane, 'ios import') || startsWith(inputs.lane, 'android import')
+        if: startsWith(inputs.lane, 'ios pull') || startsWith(inputs.lane, 'android pull')
         run: |
           git add store
           if git diff --cached --quiet; then echo "Live listing already matches store.yml"; exit 0; fi

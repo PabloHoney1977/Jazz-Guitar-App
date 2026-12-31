@@ -1,12 +1,13 @@
 # Store automation — App Store Connect + Google Play from store/store.yml.
 #
 #   bundle exec fastlane check                 validate store.yml + screenshots (no network)
-#   bundle exec fastlane ios import            fill blanks/TODOs in store.yml from the live listing (read-only on Apple's side;
+#   bundle exec fastlane ios pull              fill blanks/TODOs in store.yml from the live listing (read-only on Apple's side;
 #                                              add force:true to take all live text, screenshots:true to download those too)
+#   bundle exec fastlane ios report            print the listing, builds and in-app purchases Apple has now (read-only)
 #   bundle exec fastlane ios status            show each version's review state
 #   bundle exec fastlane ios metadata          push text (+ screenshots if present) to the version in store.yml
 #   bundle exec fastlane ios submit            push metadata, attach the newest build, submit for review
-#   bundle exec fastlane android import        pull the live Play listing INTO store.yml
+#   bundle exec fastlane android pull          pull the live Play listing INTO store.yml
 #   bundle exec fastlane android metadata      push the Play listing text + graphics
 #   bundle exec fastlane android release aab:path/app.aab [track:internal]
 #   bundle exec fastlane android promote from:internal to:production [rollout:0.2]
@@ -118,7 +119,7 @@ platform :ios do
   end
 
   desc "Download the live App Store listing into store.yml (changes nothing on Apple's side)"
-  lane :import do |options|
+  lane :pull do |options|
     dir = File.join(BUILD, "ios", "import")
     FileUtils.rm_rf(dir)
     with_asc_key_file do |key|
@@ -149,6 +150,57 @@ platform :ios do
     end
   end
 
+  # Plain API reads for things fastlane has no lane for. GET only.
+  def asc_get(path)
+    uri = URI("https://api.appstoreconnect.apple.com/#{path}")
+    req = Net::HTTP::Get.new(uri)
+    req["Authorization"] = "Bearer #{Spaceship::ConnectAPI.token.text}"
+    res = Net::HTTP.start(uri.host, uri.port, use_ssl: true) { |h| h.request(req) }
+    return JSON.parse(res.body) if res.is_a?(Net::HTTPSuccess)
+
+    UI.important("GET #{path}: HTTP #{res.code} #{res.body.to_s[0, 300]}")
+    { "data" => [], "included" => [] }
+  end
+
+  desc "Print the listing, builds and in-app purchases as Apple has them (read-only; never prints review contact details)"
+  lane :report do
+    require "net/http"
+    asc_api_key
+    out = {}
+    app = asc_get("v1/apps?filter[bundleId]=#{bundle_id}")["data"].first || UI.user_error!("No app #{bundle_id}")
+    id = app["id"]
+    out["versions"] = asc_get("v1/apps/#{id}/appStoreVersions?limit=4&filter[platform]=IOS")["data"].map do |v|
+      a = v["attributes"]
+      locs = asc_get("v1/appStoreVersions/#{v['id']}/appStoreVersionLocalizations")["data"].map do |l|
+        sets = asc_get("v1/appStoreVersionLocalizations/#{l['id']}/appScreenshotSets?include=appScreenshots")["data"].map do |s|
+          [s["attributes"]["screenshotDisplayType"], (s.dig("relationships", "appScreenshots", "data") || []).size]
+        end
+        l["attributes"].merge("screenshots" => sets.to_h)
+      end
+      build = asc_get("v1/appStoreVersions/#{v['id']}/build")["data"]
+      a.slice("versionString", "appStoreState", "appVersionState", "releaseType", "createdDate", "copyright")
+       .merge("build" => (build.dig("attributes", "version") if build.is_a?(Hash)), "localizations" => locs)
+    end
+    out["app_info"] = asc_get("v1/apps/#{id}/appInfos?include=primaryCategory,secondaryCategory")["data"].map do |i|
+      { "state" => i["attributes"]["state"] || i["attributes"]["appStoreState"],
+        "primary" => i.dig("relationships", "primaryCategory", "data", "id"),
+        "secondary" => i.dig("relationships", "secondaryCategory", "data", "id"),
+        "localizations" => asc_get("v1/appInfos/#{i['id']}/appInfoLocalizations")["data"].map { |l| l["attributes"] } }
+    end
+    out["builds"] = asc_get("v1/builds?filter[app]=#{id}&sort=-uploadedDate&limit=4")["data"].map do |b|
+      b["attributes"].slice("version", "processingState", "uploadedDate", "expired", "usesNonExemptEncryption")
+    end
+    out["in_app_purchases"] = asc_get("v1/apps/#{id}/inAppPurchasesV2")["data"].map do |p|
+      p["attributes"].slice("name", "productId", "state", "inAppPurchaseType").merge(
+        "localizations" => asc_get("v2/inAppPurchases/#{p['id']}/inAppPurchaseLocalizations")["data"].map { |l| l["attributes"] }
+      )
+    end
+    out["review_submissions"] = asc_get("v1/reviewSubmissions?filter[app]=#{id}&limit=5")["data"].map { |r| r["attributes"] }
+    FileUtils.mkdir_p(BUILD)
+    File.write(File.join(BUILD, "report.json"), JSON.pretty_generate(out))
+    puts JSON.pretty_generate(out)
+  end
+
   desc "Push store.yml text (and screenshots, if any) to the App Store version — does not submit"
   lane :metadata do
     require_valid!("ios")
@@ -175,7 +227,7 @@ platform :android do
   def and_meta = File.join(BUILD, "android", "metadata")
 
   desc "Download the live Play listing into store.yml"
-  lane :import do |options|
+  lane :pull do |options|
     dir = File.join(BUILD, "android", "import")
     FileUtils.rm_rf(dir)
     download_from_play_store(package_name: play_package, json_key_data: play_key, metadata_path: dir)

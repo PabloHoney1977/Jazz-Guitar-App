@@ -250,7 +250,7 @@ Steps completed and still needed to ship:
 
 ## Store automation (fastlane) — added 2026-11-26
 - The App Store listing lives in **`store/store.yml`** (+ `store/screenshots/ios/en-US/`). Edit there, never by hand in App Store Connect, or the next upload overwrites your web edits.
-- Lanes (`fastlane/Fastfile`): `check` (offline), `ios import` (fills TODOs from the live listing), `ios status`, `ios metadata`, `ios submit` (attaches the newest build for `ios.version`, submits, **never auto-releases**). Run locally or via GitHub → Actions → **Store**. Offline check without fastlane: `ruby bin/check.rb`.
+- Lanes (`fastlane/Fastfile`): `check` (offline), `ios pull` (fills TODOs from the live listing), `ios status`, `ios metadata`, `ios submit` (attaches the newest build for `ios.version`, submits, **never auto-releases**). Run locally or via GitHub → Actions → **Store**. Offline check without fastlane: `ruby bin/check.rb`.
 - Secrets: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_CONTENT` as GitHub repo secrets. Never commit a `.p8`.
 - `codemagic.yaml` skips builds when a push only touches `store/`, `fastlane/`, `.github/`, `Gemfile*`, `MANUAL_STEPS.md`.
 - `ios.version` is set to **2.1** (the theme release). Don't run `ios metadata`/`ios submit` against 2.1 until 2.0 is released.

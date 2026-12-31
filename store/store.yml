@@ -1,5 +1,5 @@
 # Archtone — everything the App Store shows about it. See MANUAL_STEPS.md and fastlane/Fastfile.
-# First run the Store action with "ios import screenshots:true": it fills the TODOs below from the live listing and keeps what's already written.
+# First run the Store action with "ios pull screenshots:true": it fills the TODOs below from the live listing and keeps what's already written.
 # Anything containing TODO blocks uploads.
 
 app:

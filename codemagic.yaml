@@ -159,6 +159,32 @@ workflows:
       - /tmp/launch-check/build.log
 
   # ─────────────────────────────────────────────────────────────────────────
+  # Started by hand (or the API) only. Runs one fastlane lane against App Store Connect with the
+  # team's existing "Codemagic CI" key, so no Apple key has to be copied anywhere else.
+  # STORE_LANE picks the lane; the default only reads.
+  store-listing:
+    name: Archtone — App Store listing (no build)
+    max_build_duration: 30
+    instance_type: mac_mini_m2
+    integrations:
+      app_store_connect: Codemagic CI
+    environment:
+      vars:
+        FASTLANE_SKIP_UPDATE_CHECK: "1"
+        FASTLANE_HIDE_CHANGELOG: "1"
+    scripts:
+      - name: Run the lane
+        script: |
+          export ASC_KEY_ID="$APP_STORE_CONNECT_KEY_IDENTIFIER"
+          export ASC_ISSUER_ID="$APP_STORE_CONNECT_ISSUER_ID"
+          export ASC_KEY_CONTENT="$APP_STORE_CONNECT_PRIVATE_KEY"
+          bundle install --quiet
+          # Word-split on purpose ("ios report" → two args).
+          bundle exec fastlane ${STORE_LANE:-ios report}
+    artifacts:
+      - fastlane/build/report.json
+
+  # ─────────────────────────────────────────────────────────────────────────
   android-google-play:
     name: Archtone — Google Play
     max_build_duration: 60
