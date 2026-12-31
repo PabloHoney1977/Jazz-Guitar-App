@@ -41,6 +41,11 @@
        overflowX:auto scroll container, so clipping at the page level only stops
        stray overflow (e.g. the header chip cluster) — it never hides real
        horizontally-scrollable content. */
+    /* NEVER add overscroll-behavior to body. With overflow-x:hidden on both
+       html and body, body is its own scroll container that has nothing to
+       scroll. Since Chrome/WebView 144, overscroll-behavior applies to such
+       containers too, so `none` there swallows every swipe and the whole app
+       stops scrolling on Android. Guarded by test/scroll.test.cjs. */
     html, body { overflow-x: hidden; max-width: 100%; }
 
     :root {
@@ -121,7 +126,6 @@
       background: var(--bg);
       color: var(--txt);
       font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-      overscroll-behavior: none;
       -webkit-tap-highlight-color: transparent;
     }
     button {
