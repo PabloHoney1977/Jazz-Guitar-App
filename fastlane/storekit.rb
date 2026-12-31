@@ -25,6 +25,7 @@ module StoreKit
     [1320, 2868] => "iPhone 6.9\"", [1290, 2796] => "iPhone 6.7\"", [1260, 2736] => "iPhone 6.9\"",
     [1242, 2688] => "iPhone 6.5\"", [1284, 2778] => "iPhone 6.5\"", [1206, 2622] => "iPhone 6.3\"",
     [1179, 2556] => "iPhone 6.1\"", [1170, 2532] => "iPhone 6.1\"", [1242, 2208] => "iPhone 5.5\"",
+    [2007, 2853] => "iPhone Duo",
     [2064, 2752] => "iPad 13\"", [2048, 2732] => "iPad 12.9\"", [1668, 2420] => "iPad 11\"",
     [1668, 2388] => "iPad 11\"", [1640, 2360] => "iPad 11\""
   }.freeze
@@ -221,8 +222,7 @@ module StoreKit
     set = ->(h, k, v) { h[k] = v if present?(v) && (overwrite || !present?(h[k]) || h[k].to_s =~ PLACEHOLDER) }
     ios = (cfg["ios"] ||= {})
     %w[copyright primary_category secondary_category].each { |k| set.(ios, k, read.("#{k}.txt")) }
-    review = (cfg["review"] ||= {})
-    REVIEW_FIELDS.each { |k| set.(review, k, read.("review_information", "#{k}.txt")) }
+    # Review contact name, phone and notes are deliberately not imported: this repo is public.
     urls = (cfg["urls"] ||= {})
     Dir[File.join(dir, "*")].select { |d| File.directory?(d) && File.basename(d) =~ /\A[a-z]{2,3}(-[A-Za-z]+)*\z/ }.sort.each do |d|
       locale = File.basename(d)

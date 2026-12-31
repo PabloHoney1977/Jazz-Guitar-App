@@ -8,7 +8,7 @@ app:
 
 ios:
   version: "2.1"                 # NEXT release (share card, live price, theme). 2.0 went live 2026-10-25, so 2.1 is clear to go.
-  copyright: 2026 Highland Music LLC
+  copyright: © 2026 Highland Music LLC. All rights reserved
   primary_category: MUSIC
   secondary_category: EDUCATION
   automatic_release: false       # keep "Manually release this version"
@@ -17,21 +17,18 @@ ios:
 
 urls:
   support_url: https://highlandmusicapps.com/support.html
-  marketing_url: https://highlandmusicapps.com/
+  marketing_url: https://highlandmusicapps.com
   privacy_url: https://highlandmusicapps.com/privacy.html
 
-review:
-  email_address: support@highlandmusicapps.com
-  notes: |
-    No account or login is needed. Everything works offline.
-    Pro features unlock with the one-time "pro_unlock" in-app purchase.
+# Review contact and notes stay in App Store Connect only (this repo is public); uploads leave them alone.
+review: {}
 
 listings:
   en-US:
     name: "Archtone: Jazz Guitar Chords"
-    subtitle: TODO
-    keywords: TODO
-    promotional_text: ""
+    subtitle: Chords, theory & improvising
+    keywords: chords,voicings,comping,improv,fretboard,scales,soloing,ear,training,blues,harmony,standards,drop2
+    promotional_text: Stuck on the same chords and pentatonic licks? Jazz harmony is the way forward — learn the voicings, theory, and ear skills that level up every style you play.
     description: |
       ARCHTONE — jazz guitar, finally made learnable.
 

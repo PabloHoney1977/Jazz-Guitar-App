@@ -28,6 +28,7 @@ const SIZES = {
   'iPhone-6.9': { w: 1320, h: 2868, app: [402, 786] },
   'iPhone-6.5': { w: 1242, h: 2688, app: [402, 786] },
   'iPhone-6.3': { w: 1206, h: 2622, app: [402, 786] },
+  'iPhone-Duo': { w: 2007, h: 2853, app: [669, 885], pad: true, scale: 3 },   // the unfolded screen
   'iPad-13':    { w: 2064, h: 2752, app: [744, 905], pad: true },
 };
 
@@ -116,7 +117,7 @@ async function captureApp(browser, base, size, shot, fonts) {
     let right = false;
     for (let i = 0; i < 30 && !right; i++) {
       if (i) {
-        await page.evaluate(() => localStorage.removeItem('jg-ear-scores'));
+        await page.evaluate(() => ['jg-ear-scores', 'jg-ear-detail'].forEach((k) => localStorage.removeItem(k)));
         await page.reload({ waitUntil: 'load' });
         if (fonts) await page.addStyleTag({ content: fonts });
         await page.click(`[data-tour="${shot.nav}"]`);
@@ -149,7 +150,7 @@ async function captureApp(browser, base, size, shot, fonts) {
 }
 
 async function compose(browser, size, shot, png, fonts, file) {
-  const scale = size.pad ? 2 : 3;
+  const scale = size.scale || (size.pad ? 2 : 3);
   const W = size.w / scale, H = size.h / scale;
   const page = await browser.newPage({ viewport: { width: Math.round(W), height: Math.round(H) }, deviceScaleFactor: scale });
   const appW = W * (size.pad ? 0.84 : 0.88);

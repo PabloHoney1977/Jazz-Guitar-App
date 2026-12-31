@@ -6,6 +6,7 @@
 #   bundle exec fastlane ios report            print the listing, builds and in-app purchases Apple has now (read-only)
 #   bundle exec fastlane ios status            show each version's review state
 #   bundle exec fastlane ios metadata          push text (+ screenshots if present) to the version in store.yml
+#   bundle exec fastlane ios attach build:99   attach that build to the draft version (does not submit)
 #   bundle exec fastlane ios submit            push metadata, attach the newest build, submit for review
 #   bundle exec fastlane android pull          pull the live Play listing INTO store.yml
 #   bundle exec fastlane android metadata      push the Play listing text + graphics
@@ -205,6 +206,19 @@ platform :ios do
   lane :metadata do
     require_valid!("ios")
     deliver(**deliver_options(submit: false))
+  end
+
+  desc "Attach a processed build to the ios.version draft — does not submit. build:99 (required)"
+  lane :attach do |options|
+    number = (options[:build] || UI.user_error!("Pass build:<number>")).to_s
+    asc_api_key
+    app = Spaceship::ConnectAPI::App.find(bundle_id)
+    draft = app.get_edit_app_store_version
+    UI.user_error!("No editable #{ios_version} version — run ios metadata first") unless draft && draft.version_string == ios_version
+    build = Spaceship::ConnectAPI::Build.all(app_id: app.id, version: ios_version, build_number: number).first
+    UI.user_error!("Build #{number} of #{ios_version} isn't ready") unless build && build.processing_state == "VALID"
+    draft.select_build(build_id: build.id)
+    UI.success("#{ios_version} now uses build #{number} (release: #{draft.release_type})")
   end
 
   desc "Push metadata, attach the newest processed build for ios.version, and submit for review"
