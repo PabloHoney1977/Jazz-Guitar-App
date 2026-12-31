@@ -155,8 +155,7 @@ workflows:
       - name: Launch in the simulator
         script: bin/ios-launch-check.sh
     artifacts:
-      - /tmp/launch-check/launch.png
-      - /tmp/launch-check/*.ips
+      - /tmp/launch-check/*.png
       - /tmp/launch-check/build.log
 
   # ─────────────────────────────────────────────────────────────────────────
