@@ -134,6 +134,32 @@ workflows:
         submit_to_app_store: false   # flip to true when ready for production
 
   # ─────────────────────────────────────────────────────────────────────────
+  # Started by hand (or the API) only. Launches the app in a simulator; no signing,
+  # nothing is sent to Apple. CHECK_REF=<commit> tests that commit's iOS project.
+  ios-launch-check:
+    name: Archtone — launch check (simulator, no upload)
+    max_build_duration: 30
+    instance_type: mac_mini_m2
+    environment:
+      node: v22
+      xcode: latest
+    scripts:
+      - name: Prepare
+        script: |
+          if [ -n "${CHECK_REF:-}" ]; then
+            git fetch origin "$CHECK_REF"
+            git checkout "$CHECK_REF" -- ios package.json package-lock.json
+            [ "$(git ls-tree "$CHECK_REF" ios/App/App/SceneDelegate.swift)" ] || rm -f ios/App/App/SceneDelegate.swift
+          fi
+          npm ci && npm run build && npx cap sync ios
+      - name: Launch in the simulator
+        script: bin/ios-launch-check.sh
+    artifacts:
+      - /tmp/launch-check/launch.png
+      - /tmp/launch-check/*.ips
+      - /tmp/launch-check/build.log
+
+  # ─────────────────────────────────────────────────────────────────────────
   android-google-play:
     name: Archtone — Google Play
     max_build_duration: 60
