@@ -177,13 +177,11 @@ workflows:
         script: |
           export ASC_KEY_ID="$APP_STORE_CONNECT_KEY_IDENTIFIER"
           export ASC_ISSUER_ID="$APP_STORE_CONNECT_ISSUER_ID"
-          export ASC_KEY_CONTENT="$APP_STORE_CONNECT_PRIVATE_KEY"
-          # Says what form the key is in, never any of its text.
-          case "$ASC_KEY_CONTENT" in
-            "") echo "Apple key: empty (id ${#ASC_KEY_ID} chars, issuer ${#ASC_ISSUER_ID} chars)" ;;
-            @file:*|@env:*) echo "Apple key: a reference" ;;
-            *BEGIN*) echo "Apple key: PEM text, $(printf '%s' "$ASC_KEY_CONTENT" | wc -l | tr -d ' ') line breaks" ;;
-            *) echo "Apple key: some other form, ${#ASC_KEY_CONTENT} chars" ;;
+          # Codemagic hands the key over as "@file:<path>" or "@env:<name>", the app-store-connect tool's own notation.
+          case "$APP_STORE_CONNECT_PRIVATE_KEY" in
+            @file:*) export ASC_KEY_PATH="${APP_STORE_CONNECT_PRIVATE_KEY#@file:}" ;;
+            @env:*) name="${APP_STORE_CONNECT_PRIVATE_KEY#@env:}"; export ASC_KEY_CONTENT="${!name}" ;;
+            *) export ASC_KEY_CONTENT="$APP_STORE_CONNECT_PRIVATE_KEY" ;;
           esac
           bundle install --quiet
           # Word-split on purpose ("ios report" → two args).
