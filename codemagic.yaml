@@ -159,6 +159,23 @@ workflows:
       - /tmp/launch-check/build.log
 
   # ─────────────────────────────────────────────────────────────────────────
+  # Started by hand (or the API) only. Checks that saved progress survives updating from the App Store
+  # version (OLD_REF = the commit it was built from) to this code. Nothing is sent to Apple.
+  ios-upgrade-check:
+    name: Archtone — update check (simulator, no upload)
+    max_build_duration: 45
+    instance_type: mac_mini_m2
+    environment:
+      node: v22
+      xcode: latest
+    scripts:
+      - name: Update from the released version
+        script: bin/ios-upgrade-check.sh
+    artifacts:
+      - /tmp/upgrade-check/*.png
+      - /tmp/upgrade-check/*.log
+
+  # ─────────────────────────────────────────────────────────────────────────
   # Started by hand (or the API) only. Runs one fastlane lane against App Store Connect with the
   # team's existing "Codemagic CI" key, so no Apple key has to be copied anywhere else.
   # STORE_LANE picks the lane; the default only reads.
