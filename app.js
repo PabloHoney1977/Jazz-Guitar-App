@@ -8,7 +8,9 @@ const rawLS=key=>{try{return localStorage.getItem(key);}catch(ex){return null;}}
 // The Play tab can share a link that opens the same progression in a friend's
 // browser: ?play=autumn&k=7&v=drop2&ss=2&b=120 (custom ones add &c=0maj7-7dom7).
 // Links live forever in people's messages, so never rename or reuse a value.
-const WEB_APP_URL='https://pablohoney1977.github.io/Jazz-Guitar-App/';
+// This address is a page in the highland-music-site repo that forwards to the
+// web app, so the web app can move without breaking links already sent.
+const SHARE_PAGE_URL='https://highlandmusicapps.com/archtone/';
 const SHARE_NAMES={major:'ii–V–I',minor:'Minor ii–V–i',turn:'I–VI–ii–V turnaround',blues:'Jazz blues',
   minblues:'Minor blues',tritone:'Tritone sub ii–V–I',secdom:'Secondary dominants',bluebossa:'Blue Bossa',
   autumn:'Autumn Leaves',attya:'All The Things You Are',stella:'Stella by Starlight',
@@ -19,7 +21,7 @@ const SHARE_VOICINGS={shell:'shell voicings',drop2:'Drop 2 voicings',drop3:'Drop
 function buildShareUrl({form,key,vType,strSet,bpm,prog}){
   const q=new URLSearchParams({play:form,k:key,v:vType,ss:strSet,b:bpm});
   if(form==='custom')q.set('c',prog.map(x=>x.root+x.q).join('-'));
-  return WEB_APP_URL+'?'+q;
+  return SHARE_PAGE_URL+'?'+q;
 }
 // Anyone can edit a link, so nothing gets through that isn't on a list.
 function parseShare(search){

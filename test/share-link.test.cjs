@@ -13,7 +13,7 @@ function load({ search = '', native = false, store = {} } = {}) {
     window: native ? { Capacitor: { isNativePlatform: () => true } } : {},
     localStorage: { getItem: k => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } },
   };
-  vm.runInNewContext(block + '\nthis.api={buildShareUrl,parseShare,SHARED,safeLS,safeLSSet,SHARE_NAMES,SHARE_VOICINGS,WEB_APP_URL};', ctx);
+  vm.runInNewContext(block + '\nthis.api={buildShareUrl,parseShare,SHARED,safeLS,safeLSSet,SHARE_NAMES,SHARE_VOICINGS,SHARE_PAGE_URL};', ctx);
   return { ...ctx.api, store };
 }
 const plain = o => JSON.parse(JSON.stringify(o));
@@ -25,6 +25,11 @@ test('every progression and voicing survives the round trip', () => {
     const s = { form, key: 8, vType, strSet: 1, bpm: 132, prog: form === 'custom' ? [{ root: 0, q: 'maj7' }, { root: 11, q: 'm7b5' }] : null };
     assert.deepStrictEqual(back(buildShareUrl(s)), s);
   }
+});
+
+test('links go through the forwarding page on our own domain', () => {
+  const url = buildShareUrl({ form: 'autumn', key: 7, vType: 'drop2', strSet: 2, bpm: 120 });
+  assert.strictEqual(url, 'https://highlandmusicapps.com/archtone/?play=autumn&k=7&v=drop2&ss=2&b=120');
 });
 
 test('every Play-tab progression has a name to share', () => {
@@ -73,7 +78,7 @@ test('locked material on a shared page is capped from bar 1', () => {
 
 test('the link card shown in chat apps points at a file that exists', () => {
   const img = HTML.match(/og:image" content="([^"]+)"/)[1];
-  const base = load().WEB_APP_URL;
+  const base = 'https://pablohoney1977.github.io/Jazz-Guitar-App/';
   assert.ok(img.startsWith(base));
   assert.ok(fs.existsSync(path.join(__dirname, '..', img.slice(base.length))));
 });
