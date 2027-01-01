@@ -1191,7 +1191,7 @@ function tierChipStyle(interactive){
     cursor:interactive?'pointer':'default',background:ACT_GOLD,flexShrink:0};
 }
 
-function UpgradeSheet({feature,onClose,onUnlock,trialUsed,trialActive,onTrial,onRestore,purchaseErr}){
+function UpgradeSheet({feature,heard,onClose,onUnlock,trialUsed,trialActive,onTrial,onRestore,purchaseErr}){
   const trialExpired=trialUsed&&!trialActive;
   // Generic entry point (header upgrade pill) — not tied to one locked feature.
   const isOverview=feature==='Pro overview';
@@ -1253,11 +1253,11 @@ function UpgradeSheet({feature,onClose,onUnlock,trialUsed,trialActive,onTrial,on
       border:'1px solid '+GOLD+'44',padding:'20px 20px 0',
       boxShadow:'0 -8px 32px rgba(0,0,0,0.55)',maxHeight:'72vh',overflowY:'auto'}},
       e('div',{style:{width:40,height:4,background:BORDER,borderRadius:2,margin:'0 auto 18px'}}),
-      e('div',{style:{fontSize:'1.6rem',textAlign:'center',marginBottom:8}},trialExpired?'⏱️':isOverview?'✦':'🔒'),
+      e('div',{style:{fontSize:'1.6rem',textAlign:'center',marginBottom:8}},heard?'🎸':trialExpired?'⏱️':isOverview?'✦':'🔒'),
       e('div',{style:{fontFamily:SERIF,fontSize:'1.15rem',fontWeight:700,
         color:'var(--scale-name)',textAlign:'center',marginBottom:4}},
-        trialExpired?'Your free trial has ended':isOverview?'Unlock everything in Pro':feature+' is a Pro feature'),
-      trialExpired
+        heard?'Keep playing '+feature:trialExpired?'Your free trial has ended':isOverview?'Unlock everything in Pro':feature+' is a Pro feature'),
+      trialExpired&&!heard
         ?e('div',{style:{fontSize:'0.82rem',color:HINT,textAlign:'center',
             marginBottom:16,fontFamily:UI_FONT,lineHeight:1.5,padding:'0 8px'}},
             'You had full access to everything. Unlock Pro to keep it — one price, forever.')
@@ -1269,7 +1269,7 @@ function UpgradeSheet({feature,onClose,onUnlock,trialUsed,trialActive,onTrial,on
             marginBottom:16,fontFamily:UI_FONT,lineHeight:1.5,padding:'0 8px'}},desc):null,
       e('div',{style:{fontSize:'0.75rem',color:HINT,
         marginBottom:8,fontFamily:UI_FONT,fontWeight:600,letterSpacing:'0.05em',
-        textTransform:'uppercase'}},desc&&!trialExpired?'Pro also unlocks:':'Pro unlocks:'),
+        textTransform:'uppercase'}},desc&&(heard||!trialExpired)?'Pro also unlocks:':'Pro unlocks:'),
       e('ul',{style:{listStyle:'none',margin:'0 0 22px',padding:0}},
         PERKS.map((p,i)=>e('li',{key:i,style:{display:'flex',gap:9,padding:'6px 0',
           fontSize:'0.82rem',
@@ -2488,7 +2488,7 @@ const PAGE_TOURS={
   ],
   iivi:[
     {target:'play-form-row',  title:'Choose a progression',
-     text:'Pick a form — ii-V-I is the foundation of jazz harmony. Pro unlocks 5 jazz standards: Blue Bossa, Autumn Leaves, All The Things You Are, Stella by Starlight, and There Will Never Be Another You.',
+     text:'Pick a form — ii-V-I is the foundation of jazz harmony. Pro unlocks 5 jazz standards: Blue Bossa, Autumn Leaves, All The Things You Are, Stella by Starlight, and There Will Never Be Another You. Tap any locked one to hear a preview.',
      proText:'Pick a form — ii-V-I is the foundation of jazz harmony. You\'ve also got 5 jazz standards: Blue Bossa, Autumn Leaves, All The Things You Are, Stella by Starlight, and There Will Never Be Another You.'},
     {target:'play-transport', title:'Play controls',
      text:'Hit the green button for a 4-count-in, then the loop begins. BPM knob sets tempo — start at 60 and build up.'},
@@ -3194,6 +3194,13 @@ function LedToggle({label,enabled,onToggle,color,textColor,compact}){
   );
 }
 
+// Locked progressions can be heard before they're bought: tapping one plays its
+// opening with the band, then opens the paywall. Long enough for the harmony to
+// land, never the whole tune. The 12-bar blues play through, because what makes
+// them jazz (the VI7 and the ii–V) only arrives in bars 8–10.
+const PREVIEW_BPM=120;
+const previewBars=f=>FORM_DEFS[f].bars.length===12?12:8;
+
 function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,pedalRef,onPracticed,onUpgrade}){
   dotMode=dotMode||'interval';
   const isEss=level==='essentials';
@@ -3210,11 +3217,19 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
   const [bpm,setBpm]=useState(()=>Math.max(35,Math.min(220,parseInt(safeLS('jg-bpm','80'),10))));
   const [bassEnabled,setBassEnabled]=useState(()=>safeLS('jg-bass')!=='false');
   const [metronomeEnabled,setMetronomeEnabled]=useState(()=>safeLS('jg-met')==='true');
-  const [form,setForm]=useState(()=>{
+  const [savedForm,setForm]=useState(()=>{
     const f=safeLS('jg-form');
     if(f&&FORM_DEFS[f]) return f;
     return safeLS('jg-minor')==='true'?'minor':'major';
   });
+  // A preview overrides the chosen form while it plays. It is never saved, and
+  // every way playback can stop also clears it, so a locked form can't be left
+  // selected and played in full.
+  const [previewForm,setPreviewForm]=useState(null);
+  const form=previewForm||savedForm;
+  const previewRef=useRef(null); previewRef.current=previewForm;
+  const previewCtxRef=useRef(null);  // AudioContext made inside the tap (iOS needs that)
+  const wantedFormRef=useRef(null);  // last previewed form, opened if they unlock Pro
   const [playingChordIdx,setPlayingChordIdx]=useState(null);
   const [playingBar,setPlayingBar]=useState(null);
   const [scaleHint,setScaleHint]=useState(null); // name of active scale suggestion
@@ -3266,6 +3281,9 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
     if(level==='essentials'){
       if(form!=='major'){setForm('major');setIsPlaying(false);}
       if(vType!=='shell') setVType('shell');
+    } else if(wantedFormRef.current){
+      // Just unlocked after hearing a preview: open the tune they wanted.
+      setPreviewForm(null);setForm(wantedFormRef.current);wantedFormRef.current=null;
     }
   },[level]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -3306,7 +3324,7 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
   const compMidiRef=useRef([]);
   const barPatternRef=useRef({});
   const scaleByQualityRef=useRef({});
-  bpmRef.current=bpm;
+  bpmRef.current=previewForm?PREVIEW_BPM:bpm;
   bassRef.current=bassEnabled;
   metronomeRef.current=metronomeEnabled;
 
@@ -3329,7 +3347,7 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
   useEffect(()=>{safeLSSet('jg-bvol',bassVolume);},[bassVolume]);
   useEffect(()=>{safeLSSet('jg-cvol',guitarVolume);},[guitarVolume]);
   useEffect(()=>{safeLSSet('jg-rvol',rideVolume);},[rideVolume]);
-  useEffect(()=>{safeLSSet('jg-form',form);},[form]);
+  useEffect(()=>{safeLSSet('jg-form',savedForm);},[savedForm]);
   useEffect(()=>{safeLSSet('jg-cprog',JSON.stringify(customProg));},[customProg]);
   useEffect(()=>{safeLSSet('jg-vtype',vType);},[vType]);
   useEffect(()=>{safeLSSet('jg-faves',JSON.stringify(savedFaves));},[savedFaves]);
@@ -3795,6 +3813,13 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
     while(audioCtxRef.current&&nextTimeRef.current < audioCtxRef.current.currentTime+0.25){
       const bars=barsRef.current;
       const rawBeat=beatRef.current;
+      const pf=previewRef.current;
+      if(pf&&rawBeat>=previewBars(pf)*4){
+        // Let the last chord ring for a moment, then show what Pro is.
+        const left=Math.max(0,(nextTimeRef.current-audioCtxRef.current.currentTime)*1000)+500;
+        timerRef.current=setTimeout(()=>{if(genRef.current===gen)endPreview(true);},left);
+        return;
+      }
       const beat=rawBeat%(bars.length*4);
       const bar=Math.floor(beat/4);
       const entry=bars[bar];
@@ -3927,17 +3952,33 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
     timerRef.current=setTimeout(()=>tick(gen,ctx),25);
   }
 
-  function startPlayback(){
-    if(countIn>0||startingRef.current) return; // sync guard — starting state is async
+  function startPreview(f){
+    if(previewRef.current) return;
+    const ctx=new (window.AudioContext||window.webkitAudioContext)();
+    ctx.resume();
+    previewCtxRef.current=ctx;
+    wantedFormRef.current=f;
+    setPreviewForm(f); // the effect below starts the band once the form is in place
+    track('preview.started',{form:f});
+  }
+  function endPreview(finished){
+    const f=previewRef.current;
+    stopPlayback();
+    if(!f) return;
+    track(finished?'preview.finished':'preview.unlock',{form:f});
+    onUpgrade(FORM_DEFS[f].lbl,true);
+  }
+  function startPlayback(previewCtx){
+    if(!previewCtx&&(countIn>0||startingRef.current)) return; // sync guard — starting state is async
     startingRef.current=true;
     setStarting(true);
     setEditingBar(-1);
     // Start from the currently highlighted bar (default bar 0) instead of always
     // restarting the form from the top.
-    const startBar=Math.min(Math.max(0,activeChordIdx||0),barsRef.current.length-1);
+    const startBar=previewCtx?0:Math.min(Math.max(0,activeChordIdx||0),barsRef.current.length-1);
     const beatDur=60/bpmRef.current;
     setCountIn(4);
-    const ctx=new (window.AudioContext||window.webkitAudioContext)();
+    const ctx=previewCtx||new (window.AudioContext||window.webkitAudioContext)();
     ctx.resume(); // iOS may create AudioContext in suspended state even from a tap
     audioCtxRef.current=ctx;
     const comp=ctx.createDynamicsCompressor();
@@ -4029,6 +4070,7 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
     busRef.current=null;drumBufsRef.current=null;
     barPatternRef.current={};
     setIsPlaying(false);setStarting(false);setCountIn(0);setPlayingChordIdx(null);setPlayingBar(null);
+    setPreviewForm(null);
   }
 
   function handleTap(){
@@ -4076,6 +4118,9 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
     // Reset count-in state so the play button never stays permanently locked
     startingRef.current=false;setStarting(false);setCountIn(0);
     countInTimersRef.current.forEach(clearTimeout);countInTimersRef.current=[];
+    // Anything but the preview's own start (which hands over a fresh context)
+    // means the preview was interrupted.
+    if(!previewCtxRef.current) setPreviewForm(null);
   },[keyIdx,form]);
 
   function computeAllVoicings(cs,brs,bvts){
@@ -4130,6 +4175,13 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
     const av=computeAllVoicings(cs,brs,barVTypes);
     setInvIdxs(runVL(av,av.map(()=>0),pinnedChords));
   },[vType,strSetIdx]);
+  // Must stay below the two [form] effects above: they stop old playback and
+  // voice-lead the new form, and only then may the preview start.
+  useEffect(()=>{
+    const ctx=previewCtxRef.current;
+    previewCtxRef.current=null;
+    if(ctx&&previewForm) startPlayback(ctx);
+  },[previewForm]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Is the exact current setup already in Favorites? Drives the save button's
   // label, so a second tap reads as "already saved" instead of doing nothing.
@@ -4185,24 +4237,35 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
           fontFamily:UI_FONT,fontSize:'0.75rem',border:'1px solid '+BORDER,background:'transparent',
           color:HINT,minHeight:36}},'✕'))
     ):null,
+    previewForm?e('div',{'data-test':'preview-banner',role:'status',style:{display:'flex',alignItems:'center',gap:12,
+      marginBottom:10,padding:'10px 12px',background:ACT_GOLD,border:'1px solid '+GOLD+'66',borderRadius:8}},
+      e('div',{style:{flex:1,minWidth:0,fontFamily:UI_FONT}},
+        e('div',{style:{fontSize:'0.72rem',color:'var(--txt)'}},'Preview'),
+        e('div',{style:{fontSize:'0.95rem',fontWeight:700,color:GOLD_TXT}},FORM_DEFS[previewForm].lbl)),
+      e('button',{onClick:()=>endPreview(false),style:{padding:'9px 18px',borderRadius:6,cursor:'pointer',
+        fontFamily:UI_FONT,fontSize:'0.82rem',fontWeight:700,border:'1px solid '+GOLD,
+        background:GOLD,color:'#07070f',minHeight:44,flexShrink:0}},'Unlock Pro')
+    ):null,
     // Form selector — own row so buttons can wrap freely; standards visually separated
-    !isPlaying?(
+    !isPlaying&&!previewForm?(
     level==='essentials'
       ?e('div',{'data-tour':'play-form-row',style:{marginBottom:10}},
           e('div',{style:{display:'flex',gap:6,alignItems:'center',marginBottom:5}},
             e('span',{style:{fontSize:'0.72rem',color:LBL,letterSpacing:'0.3px',flexShrink:0}},'Progression'),
             e('button',{onClick:()=>setForm('major'),style:modeBtn(form==='major',FORM_DEFS.major.col,FORM_DEFS.major.bg)},FORM_DEFS.major.lbl),
           ),
+          e('div',{style:{fontSize:'0.74rem',color:HINT,fontFamily:UI_FONT,margin:'8px 0 6px'}},
+            'Tap any of these to hear a preview'),
           e('div',{style:{position:'relative'}},
             e('div',{style:{display:'flex',gap:6,overflowX:'auto',paddingBottom:2,scrollbarWidth:'none',msOverflowStyle:'none'}},
-              ['minor','turn','blues','minblues','tritone','secdom','bluebossa','autumn','attya','stella','twnbay'].map(f=>
-                e('button',{key:f,onClick:()=>onUpgrade(FORM_DEFS[f].lbl),style:{
+              ['autumn','bluebossa','blues','stella','attya','twnbay','minor','turn','minblues','tritone','secdom'].map(f=>
+                e('button',{key:f,'data-preview':f,onClick:()=>startPreview(f),'aria-label':'Hear a preview of '+FORM_DEFS[f].lbl+' (Pro)',style:{
                   padding:'4px 14px',borderRadius:5,cursor:'pointer',fontFamily:UI_FONT,
                   fontSize:'0.72rem',border:'1px solid '+BORDER,background:'transparent',
-                  color:HINT,fontWeight:600,minHeight:36,letterSpacing:'0.2px',
-                  flexShrink:0,opacity:0.55,
+                  color:HINT,fontWeight:600,minHeight:44,letterSpacing:'0.2px',
+                  flexShrink:0,
                 }},
-                  '🔒 ',FORM_DEFS[f].lbl
+                  '♪ ',FORM_DEFS[f].lbl,' 🔒'
                 )
               )
             ),
@@ -4287,14 +4350,14 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
         countIn>0||starting
           ?e('div',{style:{minWidth:80,textAlign:'center',fontSize:'1.6rem',fontWeight:700,
               color:'#ffffff',fontFamily:SERIF,letterSpacing:4}},countIn>0?countIn:'')
-          :e('button',{onClick:isPlaying?stopPlayback:startPlayback,style:playBtn},
+          :e('button',{onClick:()=>isPlaying?stopPlayback():startPlayback(),style:playBtn},
               isPlaying
                 ?e('svg',{width:18,height:18,viewBox:'0 0 18 18'},e('rect',{x:2,y:2,width:14,height:14,rx:2,fill:'white'}))
                 :e('svg',{width:18,height:18,viewBox:'0 0 18 18'},e('polygon',{points:'3,1 17,9 3,17',fill:'white'}))),
         e('span',{style:{fontSize:'0.72rem',color:HINT,fontFamily:UI_FONT,minWidth:52,
           visibility:isPlaying&&loopCount>0?'visible':'hidden'}},
           'Loop '+loopCount),
-        e(BpmKnob,{bpm,setBpm,onTap:handleTap})
+        previewForm?null:e(BpmKnob,{bpm,setBpm,onTap:handleTap})
       ),
       // Right: instruments (with Mix sub-buttons), separator, click
       e('div',{'data-tour':'play-mix',style:{display:'flex',gap:4,marginLeft:'auto',alignItems:'flex-end'}},
@@ -6183,7 +6246,8 @@ function App(){
   const diagPressRef=useRef(null);
   const [popTerm,setPopTerm]=useState(null); // glossary term key, or null
   const [aboutOpen,setAboutOpen]=useState(false);
-  function showUpgrade(feature){setUpgradeSheet(feature);setPurchaseErr('');track('paywall.shown',{feature});}
+  const [upgradeHeard,setUpgradeHeard]=useState(false); // they just listened to a preview of it
+  function showUpgrade(feature,heard=false){setUpgradeSheet(feature);setUpgradeHeard(heard);setPurchaseErr('');track('paywall.shown',{feature,heard});}
   function goPro(){setLevel('pro');safeLSSet('jg-level','pro');}
   async function doUpgrade(){
     setPurchaseErr('');
@@ -6880,7 +6944,7 @@ function App(){
         ' = major 7th (Δ7 interval).  Shell Form A: skip-string.  Shell Form B: adjacent-string R-3-7.  Drop 2: 2nd-highest note dropped an octave.  Drop 3: 3rd-highest dropped.  Rootless: 9th replaces root.')
     ):null,
 
-    upgradeSheet?e(UpgradeSheet,{feature:upgradeSheet,onClose:()=>setUpgradeSheet(null),onUnlock:doUpgrade,trialUsed,trialActive,
+    upgradeSheet?e(UpgradeSheet,{feature:upgradeSheet,heard:upgradeHeard,onClose:()=>setUpgradeSheet(null),onUnlock:doUpgrade,trialUsed,trialActive,
       // No trial where there is no purchase to convert to: on the public web
       // build it is a dead end, and clearing site data re-arms it forever.
       onTrial:(IAP.isNative()||DEV_UNLOCK)?startTrial:null,

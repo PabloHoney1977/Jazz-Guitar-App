@@ -857,7 +857,8 @@ const IPHONE14 = {
         ok('strip actually overflows (chips not wrapped into a wall)', overflow.stripScrolls);
         ok('shelf does not cause page-level horizontal overflow', !overflow.pageOverflows);
 
-        // Tapping a locked chip sells, it does not switch the progression.
+        // Tapping a locked chip plays a preview (test/preview.cjs hears it
+        // through to the end); Unlock there sells. Neither switches the form.
         const formBefore = await page.evaluate(() => localStorage.getItem('jg-form'));
         await formRow.evaluate(el => {
           const chip = Array.from(el.querySelectorAll('button'))
@@ -865,9 +866,13 @@ const IPHONE14 = {
           if (chip) chip.click();
         });
         await page.waitForTimeout(400);
+        const banner = await page.$('[data-test="preview-banner"]');
+        ok('locked form chip starts a preview', !!banner);
+        if (banner) await (await banner.$('button')).click();
+        await page.waitForTimeout(400);
         const body = await page.evaluate(() => document.body.innerText);
-        ok('locked form chip opens the paywall', body.includes('19.99'),
-           'upgrade sheet did not appear after tapping a locked form');
+        ok('Unlock Pro in the preview opens the paywall', body.includes('19.99'),
+           'upgrade sheet did not appear');
         const formAfter = await page.evaluate(() => localStorage.getItem('jg-form'));
         ok('locked form chip does not switch the progression', formBefore === formAfter,
            `jg-form changed ${formBefore} → ${formAfter}`);

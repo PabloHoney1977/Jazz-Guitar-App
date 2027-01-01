@@ -55,9 +55,15 @@ test('play forms — only major is free; all others route to upgrade', () => {
   // collapsed into a single upgrade-prompt button (not enumerated individually).
   assert.ok(has("e('button',{onClick:()=>setForm('major'),style:modeBtn(form==='major',FORM_DEFS.major.col,FORM_DEFS.major.bg)},FORM_DEFS.major.lbl),"),
     'essentials major-form button missing');
-  // The upgrade prompt calls onUpgrade with the form label.
-  assert.ok(has('onClick:()=>onUpgrade(FORM_DEFS[f].lbl)'),
-    'essentials upgrade prompt should call onUpgrade');
+  // A locked chip plays a short preview, which ends in the paywall.
+  assert.ok(has('onClick:()=>startPreview(f)') && has('onUpgrade(FORM_DEFS[f].lbl,true)'),
+    'locked forms should preview, then call onUpgrade');
+  // The preview must be capped, never saved, and cleared whenever playback stops.
+  assert.ok(has('if(pf&&rawBeat>=previewBars(pf)*4){'), 'preview length cap missing');
+  assert.ok(has("safeLSSet('jg-form',savedForm)") && !has("safeLSSet('jg-form',form)"),
+    'a previewed form must not be saved as the chosen form');
+  assert.ok(/function stopPlayback\(\)\{[\s\S]*?setPreviewForm\(null\);\n  \}/.test(SRC),
+    'stopping must clear the preview');
   // Runtime guard forces major if the level flips while on a Pro form.
   assert.ok(has("if(form!=='major'){setForm('major');setIsPlaying(false);}"),
     'Play tab major-downgrade guard missing');
