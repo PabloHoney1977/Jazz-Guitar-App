@@ -834,7 +834,7 @@ const IPHONE14 = {
 
       if (formRow) {
         const split = await formRow.evaluate(el => {
-          const btns = Array.from(el.querySelectorAll('button'));
+          const btns = Array.from(el.querySelectorAll('button:not([data-test="share-progression"])'));
           const locked = btns.filter(b => b.textContent.includes('🔒'));
           return { total: btns.length, locked: locked.length, unlocked: btns.length - locked.length };
         });
