@@ -3,8 +3,51 @@ const e = React.createElement;
 const {useState, useMemo, useEffect, useRef} = React;
 
 // Safe localStorage wrappers — iOS private browsing throws SecurityError on any localStorage access
-const safeLS=(key,fb='')=>{try{const v=localStorage.getItem(key);return v!==null?v:fb;}catch(ex){return fb;}};
-const safeLSSet=(key,val)=>{try{localStorage.setItem(key,val);}catch(ex){}};
+const rawLS=key=>{try{return localStorage.getItem(key);}catch(ex){return null;}};
+// ── Shared progressions ───────────────────────────────────────────────
+// The Play tab can share a link that opens the same progression in a friend's
+// browser: ?play=autumn&k=7&v=drop2&ss=2&b=120 (custom ones add &c=0maj7-7dom7).
+// Links live forever in people's messages, so never rename or reuse a value.
+const WEB_APP_URL='https://pablohoney1977.github.io/Jazz-Guitar-App/';
+const SHARE_NAMES={major:'ii–V–I',minor:'Minor ii–V–i',turn:'I–VI–ii–V turnaround',blues:'Jazz blues',
+  minblues:'Minor blues',tritone:'Tritone sub ii–V–I',secdom:'Secondary dominants',bluebossa:'Blue Bossa',
+  autumn:'Autumn Leaves',attya:'All The Things You Are',stella:'Stella by Starlight',
+  twnbay:'There Will Never Be Another You',custom:'Custom progression'};
+const SHARE_MINOR=new Set(['minor','minblues','bluebossa']);
+const SHARE_VOICINGS={shell:'shell voicings',drop2:'Drop 2 voicings',drop3:'Drop 3 voicings',
+  drop24:'Drop 2+4 voicings',drop23:'Drop 2+3 voicings',rootless:'rootless voicings'};
+function buildShareUrl({form,key,vType,strSet,bpm,prog}){
+  const q=new URLSearchParams({play:form,k:key,v:vType,ss:strSet,b:bpm});
+  if(form==='custom')q.set('c',prog.map(x=>x.root+x.q).join('-'));
+  return WEB_APP_URL+'?'+q;
+}
+// Anyone can edit a link, so nothing gets through that isn't on a list.
+function parseShare(search){
+  const q=new URLSearchParams(search),has=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+  const form=q.get('play');
+  if(!form||!has(SHARE_NAMES,form))return null;
+  const int=(k,lo,hi,d)=>{const t=q.get(k);return /^\d{1,3}$/.test(t||'')&&+t>=lo&&+t<=hi?+t:d;};
+  const out={form,key:int('k',0,11,0),strSet:int('ss',0,2,2),bpm:int('b',35,220,80),
+    vType:has(SHARE_VOICINGS,q.get('v')||'')?q.get('v'):'shell',prog:null};
+  if(form==='custom'){
+    const bars=(q.get('c')||'').split('-').map(x=>/^(\d|1[01])(maj7|m7|dom7|m7b5)$/.exec(x));
+    if(bars.length>12||bars.some(b=>!b))return null;
+    out.prog=bars.map(b=>({root:+b[1],q:b[2]}));
+  }
+  return out;
+}
+const SHARED=(()=>{try{return window?.Capacitor?.isNativePlatform?.()?null:parseShare(location.search);}catch(ex){return null;}})();
+// A shared link runs on its own throwaway storage, so opening one can't touch
+// the progress or settings of someone who already uses Archtone in this browser.
+const TEMP_LS=SHARED?{
+  'jg-viewMode':'iivi','jg-level':'essentials','jg-form':SHARED.form,'jg-key':String(SHARED.key),
+  'jg-bpm':String(SHARED.bpm),'jg-vtype':SHARED.vType,'jg-strSet':String(SHARED.strSet),
+  ...(SHARED.prog?{'jg-cprog':JSON.stringify(SHARED.prog)}:{}),
+  'jg-toured':'1','jg-onboard-seen':'1','jg-rename-seen':'1','jg-theme-notice':'done',
+  ...Object.fromEntries(['jg-theme','jg-theme-pref'].map(k=>[k,rawLS(k)]).filter(x=>x[1]!==null)),
+}:null;
+const safeLS=(key,fb='')=>{const v=TEMP_LS?(key in TEMP_LS?TEMP_LS[key]:null):rawLS(key);return v!==null?v:fb;};
+const safeLSSet=(key,val)=>{if(TEMP_LS){TEMP_LS[key]=String(val);return;}try{localStorage.setItem(key,val);}catch(ex){}};
 
 // Connection check. Everything in the app works offline — the ONLY paths that
 // genuinely need the network are the App Store purchase/restore calls, so this
@@ -261,6 +304,57 @@ const ShareCard=(()=>{
   }
   return{share};
 })();
+
+// Sends a link through the phone's share sheet, or copies it where there is none.
+const ShareLink={async share({title,text,url}){
+  const isCancel=ex=>/cancel|abort/i.test(String(ex?.name||'')+String(ex?.message||ex));
+  try{
+    const P=window?.Capacitor?.Plugins?.Share;
+    if(P){await P.share({title,text,url,dialogTitle:'Share this progression'});return 'shared';}
+    if(navigator.share){await navigator.share({title,text,url});return 'shared';}
+  }catch(ex){if(isCancel(ex))return 'cancelled';}
+  try{await navigator.clipboard.writeText(text+' '+url);return 'copied';}
+  catch(ex){window.prompt('Copy this link:',url);return 'prompted';}
+}};
+// Store buttons for people in a browser: their own phone's store, or both.
+function StoreLinks(){
+  const ua=navigator.userAgent||'',android=/Android/i.test(ua);
+  const ios=/iPhone|iPad|iPod/i.test(ua)||(/Macintosh/.test(ua)&&navigator.maxTouchPoints>1);
+  // `referrer` shows up in Play Console's acquisition report.
+  const play=PLAY_STORE_URL+'&referrer='+encodeURIComponent('utm_source=share&utm_medium=progression');
+  const btn=(store,href,lbl)=>e('a',{key:store,href,target:'_blank',rel:'noopener',
+    onClick:()=>track('shared.store',{store}),
+    style:{flex:1,display:'flex',alignItems:'center',justifyContent:'center',padding:'12px 14px',borderRadius:10,
+      fontFamily:UI_FONT,fontSize:'0.95rem',fontWeight:700,textDecoration:'none',textAlign:'center',
+      background:GOLD,color:'#07070f',minHeight:48,boxSizing:'border-box'}},lbl);
+  const one='Get Archtone free';
+  return e('div',{'data-test':'store-links',style:{display:'flex',gap:8}},
+    ios||!android?btn('ios',APP_STORE_URL,ios?one:'App Store'):null,
+    android||!ios?btn('android',play,android?one:'Google Play'):null);
+}
+// Stands in for the paywall on a shared page: a browser can't sell Pro, but it
+// can send someone to the app right after they heard something they liked.
+function GetAppSheet({heard,onClose}){
+  const name=SHARED.form==='custom'?'your friend’s progression':SHARE_NAMES[SHARED.form];
+  return e(React.Fragment,null,
+    e('div',{onClick:onClose,style:{position:'fixed',inset:0,zIndex:299,background:'rgba(0,0,0,0.5)'}}),
+    e('div',{'data-test':'get-app',role:'dialog','aria-label':'Get Archtone',style:{position:'fixed',bottom:0,left:0,right:0,zIndex:300,
+      background:BG2,borderRadius:'16px 16px 0 0',border:'1px solid '+GOLD+'44',
+      padding:'24px 20px calc(24px + var(--sa-bottom))',boxShadow:'0 -8px 32px rgba(0,0,0,0.55)'}},
+      e('div',{style:{maxWidth:440,margin:'0 auto'}},
+        e('div',{style:{fontFamily:SERIF,fontSize:'1.25rem',fontWeight:700,color:'var(--scale-name)',
+          textAlign:'center',marginBottom:10}},heard?'Keep playing in Archtone':'That one’s in the app'),
+        e('div',{style:{fontSize:'0.88rem',color:'var(--txt)',textAlign:'center',lineHeight:1.6,
+          marginBottom:18,fontFamily:UI_FONT}},
+          (heard?'That was a taste of '+name+'. ':'')
+          +'Archtone teaches jazz guitar step by step, with a band to play along to in any key. '
+          +'It’s free to start; the full standards and every voicing are a one-time upgrade.'),
+        e(StoreLinks),
+        e('button',{onClick:onClose,style:{width:'100%',padding:'12px',marginTop:10,borderRadius:10,cursor:'pointer',
+          fontFamily:UI_FONT,fontSize:'0.88rem',fontWeight:600,background:'transparent',
+          border:'1px solid '+BORDER,color:HINT,minHeight:44}},heard?'Back to the chords':'Not now')))
+  );
+}
 
 // ── RevenueCat in-app purchase ────────────────────────────────────────
 // Unlocks the one-time $14.99 Pro upgrade (App Store product `pro_unlock`,
@@ -3301,7 +3395,7 @@ function LedToggle({label,enabled,onToggle,color,textColor,compact}){
 const PREVIEW_BPM=120;
 const previewBars=f=>FORM_DEFS[f].bars.length===12?12:8;
 
-function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,pedalRef,onPracticed,onUpgrade}){
+function IIVIView({shared,keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,pedalRef,onPracticed,onUpgrade}){
   dotMode=dotMode||'interval';
   const isEss=level==='essentials';
   // Goal-based voicing nudge — comping/improv goals suit Drop 2 better than
@@ -3328,6 +3422,7 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
   const [previewForm,setPreviewForm]=useState(null);
   const form=previewForm||savedForm;
   const previewRef=useRef(null); previewRef.current=previewForm;
+  const capRef=useRef(null);         // the form being played if it may only be sampled
   const previewCtxRef=useRef(null);  // AudioContext made inside the tap (iOS needs that)
   const wantedFormRef=useRef(null);  // last previewed form, opened if they unlock Pro
   const [playingChordIdx,setPlayingChordIdx]=useState(null);
@@ -3365,7 +3460,11 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
   const [showBarOverride,setShowBarOverride]=useState(false); // per-bar voicing override disclosure
   const pendingBarVTypesRef=useRef(null);
   const skipVLRef=useRef(false); // set when a favorite restore drives both form+vType in one click
-  const [vType,setVType]=useState(()=>{const v=safeLS('jg-vtype','shell');return safeLS('jg-level')==='essentials'&&v!=='shell'?'shell':v;});
+  const [vType,setVType]=useState(()=>{const v=safeLS('jg-vtype','shell');return !shared&&safeLS('jg-level')==='essentials'&&v!=='shell'?'shell':v;});
+  // A shared link may carry Pro material. It opens as sent, but only its
+  // opening plays, the same as a preview in the app.
+  const sharedLocked=!!shared&&(form!=='major'||vType!=='shell');
+  capRef.current=previewForm||(sharedLocked?form:null);
   const [customProg,setCustomProg]=useState(()=>{
     try{return JSON.parse(safeLS('jg-cprog','null'))||DFLT_CPROG;}
     catch(ex){return DFLT_CPROG;}
@@ -3378,6 +3477,7 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
 
   // If user switches back to Basic while a non-major form or Pro vType is active, reset
   useEffect(()=>{
+    if(shared) return;
     if(level==='essentials'){
       if(form!=='major'){setForm('major');setIsPlaying(false);}
       if(vType!=='shell') setVType('shell');
@@ -3913,7 +4013,7 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
     while(audioCtxRef.current&&nextTimeRef.current < audioCtxRef.current.currentTime+0.25){
       const bars=barsRef.current;
       const rawBeat=beatRef.current;
-      const pf=previewRef.current;
+      const pf=capRef.current;
       if(pf&&rawBeat>=previewBars(pf)*4){
         // Let the last chord ring for a moment, then show what Pro is.
         const left=Math.max(0,(nextTimeRef.current-audioCtxRef.current.currentTime)*1000)+500;
@@ -4062,7 +4162,7 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
     track('preview.started',{form:f});
   }
   function endPreview(finished){
-    const f=previewRef.current;
+    const f=capRef.current;
     stopPlayback();
     if(!f) return;
     track(finished?'preview.finished':'preview.unlock',{form:f});
@@ -4075,7 +4175,7 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
     setEditingBar(-1);
     // Start from the currently highlighted bar (default bar 0) instead of always
     // restarting the form from the top.
-    const startBar=previewCtx?0:Math.min(Math.max(0,activeChordIdx||0),barsRef.current.length-1);
+    const startBar=previewCtx||sharedLocked?0:Math.min(Math.max(0,activeChordIdx||0),barsRef.current.length-1);
     const beatDur=60/bpmRef.current;
     setCountIn(4);
     const ctx=previewCtx||new (window.AudioContext||window.webkitAudioContext)();
@@ -4302,6 +4402,20 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
         background:'linear-gradient(to right, transparent, var(--bg))',pointerEvents:'none'}})
     )
   );
+  const [shareMsg,setShareMsg]=useState('');
+  const shareTitle=(form==='custom'?chords.map(c=>c.name).join(' – ')
+    :SHARE_NAMES[form]+' in '+KEYS[keyIdx].name+(SHARE_MINOR.has(form)?' minor':''));
+  async function shareProgression(){
+    const url=buildShareUrl({form,key:keyIdx,vType,strSet:ssIdx,bpm,prog:customProg});
+    const result=await ShareLink.share({title:shareTitle,url,
+      text:shareTitle+' with '+SHARE_VOICINGS[vType]+' 🎸 Hear it on Archtone:'});
+    track('share.progression',{form,vType,result});
+    if(result==='copied'){setShareMsg('Link copied ✓');setTimeout(()=>setShareMsg(''),2500);}
+  }
+  const shareBtn=extra=>e('button',{'data-test':'share-progression','aria-label':'Share this progression',onClick:shareProgression,
+    style:{display:'inline-flex',alignItems:'center',gap:6,padding:'4px 12px',borderRadius:5,cursor:'pointer',
+      fontFamily:UI_FONT,fontSize:'0.74rem',fontWeight:600,border:'1px solid '+BTN_BRD,background:'transparent',
+      color:GOLD_TXT,minHeight:44,flexShrink:0,...extra}},shareMsg?null:e(ShareIcon),shareMsg||'Share');
   const modeBtn=(act,col,actBg)=>({padding:'6px 13px',borderRadius:5,cursor:'pointer',
     fontFamily:UI_FONT,fontSize:'0.78rem',border:'1px solid '+(act?col:BTN_BRD),
     background:act?actBg:'transparent',color:act?accTxt(col):BTN_OFF,fontWeight:act?700:400,minHeight:44});
@@ -4337,6 +4451,14 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
           fontFamily:UI_FONT,fontSize:'0.75rem',border:'1px solid '+BORDER,background:'transparent',
           color:HINT,minHeight:36}},'✕'))
     ):null,
+    shared?e('div',{'data-test':'shared-card',style:{marginBottom:10,padding:'16px',background:ACT_GOLD,
+      border:'1px solid '+GOLD+'66',borderRadius:10}},
+      e('div',{style:{fontSize:'0.78rem',color:'var(--txt)',fontFamily:UI_FONT}},'Shared from Archtone'),
+      e('h1',{style:{margin:'4px 0',fontFamily:SERIF,fontSize:'1.35rem',lineHeight:1.25,fontWeight:700,color:'var(--scale-name)'}},shareTitle),
+      e('div',{style:{fontSize:'0.84rem',color:'var(--txt)',fontFamily:UI_FONT,marginBottom:14,lineHeight:1.5}},
+        'With '+SHARE_VOICINGS[vType]+'. Press play to hear it with the band.'),
+      e(StoreLinks)
+    ):null,
     previewForm?e('div',{'data-test':'preview-banner',role:'status',style:{display:'flex',alignItems:'center',gap:12,
       marginBottom:10,padding:'10px 12px',background:ACT_GOLD,border:'1px solid '+GOLD+'66',borderRadius:8}},
       e('div',{style:{flex:1,minWidth:0,fontFamily:UI_FONT}},
@@ -4347,12 +4469,13 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
         background:GOLD,color:'#07070f',minHeight:44,flexShrink:0}},'Unlock Pro')
     ):null,
     // Form selector — own row so buttons can wrap freely; standards visually separated
-    !isPlaying&&!previewForm?(
+    !isPlaying&&!previewForm&&!shared?(
     level==='essentials'
       ?e('div',{'data-tour':'play-form-row',style:{marginBottom:10}},
           e('div',{style:{display:'flex',gap:6,alignItems:'center',marginBottom:5}},
             e('span',{style:{fontSize:'0.72rem',color:LBL,letterSpacing:'0.3px',flexShrink:0}},'Progression'),
             e('button',{onClick:()=>setForm('major'),style:modeBtn(form==='major',FORM_DEFS.major.col,FORM_DEFS.major.bg)},FORM_DEFS.major.lbl),
+            shareBtn({marginLeft:'auto'}),
           ),
           e('div',{style:{fontSize:'0.74rem',color:HINT,fontFamily:UI_FONT,margin:'8px 0 6px'}},
             'Tap any of these to hear a preview'),
@@ -4417,6 +4540,7 @@ function IIVIView({keyIdx,dotMode,setDotMode,level,profile,onPlayStateChange,ped
                 color:faveSaved?GOLD_TXT:BTN_OFF,minHeight:40,flexShrink:0,
               }
             },faveSaved?'★ Saved':'★ Save this'),
+            shareBtn(),
             savedFaves.map((fav,i)=>
               e('div',{key:i,style:{display:'flex',alignItems:'center',gap:0,
                 border:'1px solid '+GOLD+'55',borderRadius:5,overflow:'hidden'}},
@@ -6399,6 +6523,7 @@ function App(){
   const isEss=effectiveLevel==='essentials';
   useEffect(()=>{
     track('app.loaded',{level});
+    if(SHARED){document.title=SHARE_NAMES[SHARED.form]+' · Archtone';track('shared.opened',{form:SHARED.form,vType:SHARED.vType});}
     // Re-grant Pro from the App Store receipt (reinstall / new device).
     IAP.checkEntitlement().then(pro=>{if(pro)goPro();}).catch(()=>{});
     // Real localized price (and any sale price) from the store.
@@ -6823,7 +6948,10 @@ function App(){
       //  · Real purchased Pro → passive status badge on device (no downgrade
       //    footgun); on web/PWA keep the revert as a dev affordance for testing.
       //  · Essentials → persistent upgrade entry point that opens the paywall.
-      trialActive
+      SHARED
+        ?e('a',{href:location.pathname,style:{fontFamily:UI_FONT,fontSize:'0.84rem',fontWeight:600,color:GOLD_TXT,
+            minHeight:44,display:'flex',alignItems:'center',flexShrink:0}},'Try it in your browser')
+      :trialActive
         ?e('div',{'data-tour':'level-switch',
             onClick:()=>setTrialActive(false),
             title:'7-day trial active — tap to preview Essentials',
@@ -6854,7 +6982,7 @@ function App(){
       // the header only has ~334px on a 390px phone, and brand + tier + streak +
       // three buttons measured 401px, which silently clipped ··· off the edge.
       // A single help menu is also just the conventional place for all of this.
-      e('button',{'data-tour':'page-tour-btn','aria-label':'Menu, help & about',
+      SHARED?null:e('button',{'data-tour':'page-tour-btn','aria-label':'Menu, help & about',
         onClick:()=>setAboutOpen(true),
         style:{padding:'0 12px',borderRadius:12,cursor:'pointer',fontFamily:UI_FONT,
           fontSize:'0.8rem',border:'1px solid var(--btn-brd)',background:'var(--bg2)',
@@ -6894,7 +7022,7 @@ function App(){
     ):null,
 
     // ── IIVI VIEW ────────────────────────────────────────────────────
-    viewMode==='iivi'?e(IIVIView,{keyIdx:key,dotMode,setDotMode,level:effectiveLevel,profile:onboardProfile,onPlayStateChange:setIiviPlaying,pedalRef:iiviPedalRef,onUpgrade:showUpgrade,
+    viewMode==='iivi'?e(IIVIView,{shared:!!SHARED,keyIdx:key,dotMode,setDotMode,level:effectiveLevel,profile:onboardProfile,onPlayStateChange:setIiviPlaying,pedalRef:iiviPedalRef,onUpgrade:showUpgrade,
       onPracticed:()=>{
         setPlaySessions(s=>{const ns=s+1;safeLSSet('jg-play-sessions',ns);return ns;});
         markPracticed();queueReminderAsk();
@@ -7083,6 +7211,7 @@ function App(){
         ' = major 7th (Δ7 interval).  Shell Form A: skip-string.  Shell Form B: adjacent-string R-3-7.  Drop 2: 2nd-highest note dropped an octave.  Drop 3: 3rd-highest dropped.  Rootless: 9th replaces root.')
     ):null,
 
+    upgradeSheet&&SHARED?e(GetAppSheet,{heard:upgradeHeard,onClose:()=>setUpgradeSheet(null)}):
     upgradeSheet?e(UpgradeSheet,{feature:upgradeSheet,heard:upgradeHeard,onClose:()=>setUpgradeSheet(null),onUnlock:doUpgrade,trialUsed,trialActive,
       // No trial where there is no purchase to convert to: on the public web
       // build it is a dead end, and clearing site data re-arms it forever.
@@ -7195,7 +7324,7 @@ function App(){
         :null,
 
     // ── Bottom tab bar ───────────────────────────────────────────────
-    e('nav',{'data-tour':'bottom-nav',style:{position:'fixed',bottom:0,left:0,right:0,zIndex:50,
+    SHARED?null:e('nav',{'data-tour':'bottom-nav',style:{position:'fixed',bottom:0,left:0,right:0,zIndex:50,
       display:'flex',background:BG2,borderTop:'1px solid '+BORDER,
       paddingBottom:'var(--sa-bottom)',
       boxShadow:'0 -4px 16px rgba(0,0,0,0.35)'}},

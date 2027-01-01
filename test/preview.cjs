@@ -25,8 +25,8 @@ const ok = (name, cond, detail) => { cond ? pass++ : fail++; console.log(`  ${co
     args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'],
   });
   const errs = [];
-  async function open(query = '') {
-    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block', colorScheme: 'dark' });
+  async function open(query = '', opts = {}) {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block', colorScheme: 'dark', ...opts });
     await ctx.addInitScript(() => {
       if (!sessionStorage.seeded) {
         sessionStorage.seeded = '1';
@@ -42,7 +42,7 @@ const ok = (name, cond, detail) => { cond ? pass++ : fail++; console.log(`  ${co
     const page = await ctx.newPage();
     page.on('pageerror', e => errs.push(e.message));
     await page.goto(base + query);
-    await page.waitForSelector('[data-preview="autumn"]');
+    await page.waitForSelector(/play=/.test(query) ? '[data-test="shared-card"]' : '[data-preview="autumn"]');
     await page.waitForTimeout(800);
     return page;
   }
@@ -131,6 +131,49 @@ const ok = (name, cond, detail) => { cond ? pass++ : fail++; console.log(`  ${co
       await p.getByRole('button', { name: 'Ab', exact: true }).click();
       await p.waitForTimeout(2500);
       await backToNormal(p, 'key changed mid-preview');
+    })(),
+    (async () => { // a friend opens a link to a Pro tune on an iPhone
+      const p = await open('?play=autumn&k=7&v=drop2&ss=1&b=220', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)' });
+      const card = p.locator('[data-test="shared-card"]');
+      ok('shared link: names the tune and key', /Autumn Leaves in G/.test(await card.textContent()));
+      ok('shared link: one button, to the App Store', await card.locator('a').count() === 1 && /apps\.apple\.com/.test(await card.locator('a').getAttribute('href')));
+      ok('shared link: no tabs, menu or Pro chip', await p.locator('nav,[data-tour="page-tour-btn"],[data-tour="upgrade-chip"]').count() === 0);
+      if (process.env.SHOTS) await p.screenshot({ path: path.join(process.env.SHOTS, 'shared-page.png') });
+      await S.play(p).click();
+      const t0 = Date.now();
+      await p.locator('[data-test="get-app"]').waitFor({ timeout: 25000 });
+      const secs = (Date.now() - t0) / 1000;
+      ok('shared link: plays 8 bars, then offers the app', secs > 8 && secs < 15 && await S.notes(p) > 40, `${secs}s, ${await S.notes(p)} notes`);
+      if (process.env.SHOTS) await p.screenshot({ path: path.join(process.env.SHOTS, 'shared-get-app.png') });
+      ok('shared link: no price or dead-end paywall', await S.paywall(p).count() === 0);
+      ok('shared link: sound stopped', await S.silent(p));
+      ok('shared link: visitor\'s own settings untouched', await S.form(p) === 'major' && await p.evaluate(() => localStorage.getItem('jg-bpm')) === '60');
+      ok('shared link: page fits the screen', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    })(),
+    (async () => { // a free progression plays on without a cap; desktop sees both stores
+      const p = await open('?play=major&k=0&v=shell&b=220', { viewport: { width: 1200, height: 800 } });
+      ok('free shared link on a computer: both stores', await p.locator('[data-test="store-links"] a').count() === 2);
+      await S.play(p).click();
+      await p.waitForTimeout(13000);
+      ok('free shared link: keeps looping', await p.locator('[data-test="get-app"]').count() === 0 && !(await S.silent(p)));
+    })(),
+    (async () => { // a custom progression on Android
+      const p = await open('?play=custom&k=0&v=shell&b=100&c=0maj7-9m7-2m7-7dom7', { userAgent: 'Mozilla/5.0 (Linux; Android 16; Pixel 9)' });
+      const card = p.locator('[data-test="shared-card"]');
+      ok('custom shared link: shows its chords', /C△7 – Am7 – Dm7 – G7/.test(await card.textContent()), await card.textContent());
+      ok('custom shared link: Google Play button', /play\.google\.com/.test(await card.locator('a').getAttribute('href')));
+    })(),
+    (async () => { // sending one: the link made in the app opens the same thing
+      const p = await open('?dev=1', { permissions: ['clipboard-read', 'clipboard-write'] });
+      await p.evaluate(() => { localStorage.setItem('jg-level', 'pro'); localStorage.setItem('jg-form', 'stella'); localStorage.setItem('jg-key', '10'); localStorage.setItem('jg-vtype', 'drop3'); });
+      await p.reload(); await p.waitForSelector('[data-test="share-progression"]');
+      if (process.env.SHOTS) await p.screenshot({ path: path.join(process.env.SHOTS, 'share-pro.png') });
+      await p.click('[data-test="share-progression"]');
+      await p.getByText('Link copied ✓').waitFor({ timeout: 2000 }).catch(() => {});
+      const text = await p.evaluate(() => navigator.clipboard.readText());
+      ok('sharing: message reads naturally', text.startsWith('Stella by Starlight in Bb with Drop 3 voicings 🎸 Hear it on Archtone: https://'), text);
+      const q = await open(new URL(text.slice(text.indexOf('https://'))).search);
+      ok('sharing: the link opens the same tune', /Stella by Starlight in Bb.*Drop 3/.test(await q.locator('[data-test="shared-card"]').textContent()));
     })(),
   ]);
   ok('no JS errors', errs.length === 0, errs.join(' | '));
