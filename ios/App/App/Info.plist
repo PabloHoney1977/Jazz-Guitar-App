@@ -6,6 +6,8 @@
 	<string>$(CAPACITOR_DEBUG)</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Archtone uses the microphone to record you playing along with the band. Recordings stay on your device unless you share them.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>Archtone saves your streak card to Photos when you choose Save Image.</string>
 	<key>CFBundleDisplayName</key>

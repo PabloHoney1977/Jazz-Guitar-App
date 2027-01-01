@@ -17,6 +17,7 @@ const CAPTURE_NAMES = [
   'getChordTones', 'getExtTones', 'getRootlessTones',
   'calcVoicing', 'calcFingering', 'getScalePos', 'getArpPos', 'getParentRoot', 'nn', 'toneName',
   'pedalDir',
+  'findLag', 'takePeak', 'buildTake', 'wavBytes',
   // data tables
   'INTERVALS', 'DNAMES', 'RL_DNAMES', 'EXT_TYPES', 'CHORD_SCALES', 'INT_NAMES',
   'QTYPES', 'QSYMS', 'ROMAN', 'MAJOR_SCALE', 'OPEN_MIDI', 'OPEN_PC', 'STR_NAMES',

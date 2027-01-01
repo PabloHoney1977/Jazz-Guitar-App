@@ -840,11 +840,11 @@ function makeClickBuf(ctx,freq,vol){
   return buf;
 }
 
-function playClick(ctx,buf,startTime){
+function playClick(ctx,buf,startTime,alsoTo){
   const src=ctx.createBufferSource();
   src.buffer=buf;
   const g=ctx.createGain();g.gain.value=1;
-  src.connect(g);g.connect(ctx.destination);
+  src.connect(g);g.connect(ctx.destination);if(alsoTo)g.connect(alsoTo);
   src.start(startTime);
   src.stop(startTime+buf.duration+0.05);
 }
@@ -1332,6 +1332,7 @@ function UpgradeSheet({feature,heard,onClose,onUnlock,trialUsed,trialActive,onTr
     'All extended chord types (9ths, 11ths, 13ths, altered) in the Any Chord tab',
     'Find Chord — tap any notes on the fretboard and see what you’re playing',
     'Favorites — save a progression, tempo and voicing, and recall it in one tap',
+    'Unlimited recording — keep every take of yourself playing with the band',
   ];
   const FEATURE_DESC={
     'Drop 2 voicings':'The most common jazz comping grip — four notes across adjacent strings, clean and compact.',
@@ -1346,6 +1347,7 @@ function UpgradeSheet({feature,heard,onClose,onUnlock,trialUsed,trialActive,onTr
     'Triads, 7th Chords & Cadences':'Three more ways to train: triad quality, the four 7th-chord types, and the ii–V, V–I and ii–V–I cadences you\'ll hear in every standard.',
     'All 12 intervals':'Essentials covers the 7 easiest intervals. Pro adds 2nds, 7ths and the tritone — the ones that actually take work.',
     'Favorites':'Save a progression with its tempo and voicing, then recall the whole setup in one tap next practice session.',
+    'Unlimited recording':'Free keeps one take at a time. Pro keeps them all, on every tune, so you can hear yourself improve.',
     'Jazz Standards':'Five real tunes with their full changes — Blue Bossa, Autumn Leaves, All The Things You Are, Stella by Starlight, and There Will Never Be Another You.',
     'Pro':'Everything we\'ve built — and everything we ever add — for one price.',
     'BLUE BOSSA':'16 bars, two key centers: C minor for bars 1–8, D♭ major for bars 9–12, back to C minor. The modulation is the lesson — watch the key shift at bar 9.',
@@ -1367,7 +1369,7 @@ function UpgradeSheet({feature,heard,onClose,onUnlock,trialUsed,trialActive,onTr
     'BLUE BOSSA':1,'AUTUMN':1,'ALL THINGS':1,'STELLA':1,'ANOTHER YOU':1,
     'Triads':2,'7th Chords':2,'Auto ear':2,'auto ear':2,'All 12 intervals':2,
     '△':3,'ø':3,'9sus':3,
-    'Find Chord':4,'Favorites':5};
+    'Find Chord':4,'Favorites':5,'Unlimited recording':6};
   const featureKey=Object.keys(PERK_IDX).find(k=>feature&&feature.toLowerCase().includes(k.toLowerCase()));
   const highlightPerk=featureKey!==undefined?PERK_IDX[featureKey]:null;
   // Extended chord types arrive as '<sym> chords' — reuse the chord's own
@@ -2690,6 +2692,9 @@ const PAGE_TOURS={
      text:'Hit the green button for a 4-count-in, then the loop begins. BPM knob sets tempo — start at 60 and build up.'},
     {target:'play-mix',       title:'Dial in the sound',
      text:'Each instrument — Bass, Guitar, Ride — has its own MIX button. Tap it to toggle the instrument or open a 5-band EQ and volume slider, so you can shape the tone to taste or mute parts to focus your practice.'},
+    {target:'play-record',    title:'Record yourself',
+     text:'Play along, then hear it back with the band. Afterwards you can change the balance, fix the timing, or send it to a friend. Free keeps one take at a time; Pro keeps them all.',
+     proText:'Play along, then hear it back with the band. Afterwards you can change the balance, fix the timing, or send it to a friend.'},
     {target:'play-faves',     title:'Save your favorites',
      text:'Found a progression, tempo, and voicing you like? Save it as a favorite and it appears in a row below — tap one to instantly restore the form, BPM, and voicing in one click. (Favorites is a Pro feature.)'},
     {target:'bar-grid',       title:'Follow the chord changes',
@@ -3388,6 +3393,542 @@ function LedToggle({label,enabled,onToggle,color,textColor,compact}){
       color:enabled?textColor:BTN_OFF,transition:'color 0.15s'
     }},label)
   );
+}
+
+// ── Recording yourself over the band ──────────────────────────────────
+// The microphone and the band are captured side by side by one audio node, so
+// they share a clock and can't drift apart. They're stored as two tracks: the
+// balance and the timing can be changed after the take. Nothing is uploaded.
+const TAKE_MAX_SECS=300;  // two uncompressed tracks cost about 17 MB a minute
+const FREE_TAKES=1;
+const TAKE_RES=2;         // findLag works on every 2nd sample: fast, still <0.05 ms
+
+// Where the band's count-in clicks turn up in the microphone track. Hearing them
+// means the band is leaking in from a speaker, and how late they arrive is this
+// phone's exact delay. Returns null when they can't be heard.
+function findLag(mic,band,sr,clicks,maxSecs){
+  // Each window opens on the silence before its click. A fading click looks like a
+  // smaller copy of itself, so without that a later moment can match just as well.
+  const D=TAKE_RES,PRE=Math.round(sr*0.01/D),W=PRE+Math.round(sr*0.015/D),M=Math.floor(maxSecs*sr/D);
+  const diff=(a,from,n)=>{const o=new Float32Array(n);
+    for(let i=0;i<n;i++){const j=from+i*D;o[i]=(a[j]||0)-(a[j-D]||0);}return o;};
+  const parts=clicks.map(at=>{
+    const c=at-PRE*D;
+    const t=diff(band,c,W),x=diff(mic,c,W+M);
+    let et=0,pk=0;
+    for(let i=0;i<W;i++){et+=t[i]*t[i];pk=Math.max(pk,Math.abs(band[c+i*D]||0));}
+    const dot=new Float32Array(M),en=new Float32Array(M);
+    let run=0;for(let i=0;i<W;i++)run+=x[i]*x[i];
+    for(let l=0;l<M;l++){
+      let s=0;for(let i=0;i<W;i++)s+=t[i]*x[l+i];
+      dot[l]=s;en[l]=run+W*4; // floor: digital silence must not look like a match
+      run+=x[l+W]*x[l+W]-x[l]*x[l];
+    }
+    return{et,pk,dot,en};
+  }).filter(p=>p.et>0);
+  if(parts.length<3)return null;
+  // A phone's delay can still be settling on the first click: if four don't
+  // agree, trust the last three.
+  return matchClicks(parts,M,D/sr)||(parts.length>3?matchClicks(parts.slice(1),M,D/sr):null);
+}
+function matchClicks(parts,M,step){
+  const ET=parts.reduce((s,p)=>s+p.et,0);
+  let top=0,at=-1,fit=0;
+  for(let l=0;l<M;l++){
+    let s=0,n=0;for(const p of parts){s+=p.dot[l];n+=p.en[l];}
+    s=Math.abs(s);const r=s/Math.sqrt(ET*n);
+    if(s*r>top){top=s*r;at=l;fit=r;} // both loud and the right shape
+  }
+  if(fit<0.35)return null;
+  // One loud noise can't fake this: the clicks must agree with each other.
+  const same=parts.slice(-3).map(p=>p.dot[at]/Math.sqrt(p.et*p.en[at]));
+  if(!(same.every(r=>r>0.2)||same.every(r=>r<-0.2)))return null;
+  const level=parts.reduce((s,p)=>s+Math.abs(p.dot[at])/p.et*p.pk,0)/parts.length;
+  return{lag:at*step,level};
+}
+// Loudest level that isn't a stray tick (99.9th percentile), 0..1.
+function takePeak(a,from=0,step=1){
+  const bins=new Uint32Array(513);let n=0;
+  for(let i=from;i<a.length;i+=step){bins[Math.abs(a[i])>>6]++;n++;}
+  let left=Math.ceil(n*0.001);
+  for(let b=512;b>=0;b--){left-=bins[b];if(left<=0)return b*64/32768;}
+  return 0;
+}
+// Raw capture → the two stored tracks. `t0` is the downbeat after the count-in;
+// all positions are frames from the start of the capture.
+function buildTake({mic,left,right,sr,clicks,t0,beat,guess}){
+  // Older web views are vague about when a block was captured. The band track is
+  // silent until its first click, so where the clicks really are settles it.
+  const off=clicks.map(c=>{const R=Math.round(sr*0.1);
+    for(let i=Math.max(0,c-R);i<c+R;i++)if(left[i]>300||left[i]<-300)return i-c;
+    return null;}).filter(x=>x!==null).sort((a,b)=>a-b);
+  const shift=off.length?off[off.length>>1]:0;
+  clicks=clicks.map(c=>c+shift);t0+=shift;
+  if(mic.length-t0<sr*1.5)return{why:'short'};
+  const pk=takePeak(mic,t0);
+  if(pk<0.001)return{why:'silent'};
+  const hit=findLag(mic,left,sr,clicks,Math.min(0.45,beat*0.9));
+  const lag=hit?hit.lag:guess;
+  // Keep a little of the last count-in beat: that's where pickup notes live.
+  // Less than a whole beat, or the last click would be in there too.
+  const s0=Math.max(0,t0-Math.round(Math.min(beat*0.85,1)*sr)),n=mic.length-s0;
+  const m=mic.slice(s0),b=new Int16Array(n*2);
+  for(let i=Math.max(0,t0-s0-Math.round(sr*0.005));i<n;i++){b[i*2]=left[s0+i];b[i*2+1]=right[s0+i];}
+  const F=Math.min(n,Math.round(sr*0.03)); // stopping mid-note would click
+  for(let i=0;i<F;i++){const g=i/F,k=n-1-i;m[k]*=g;b[k*2]*=g;b[k*2+1]*=g;m[i]*=g;}
+  let hot=0;for(let i=t0;i<mic.length;i++)if(mic[i]>32400||mic[i]<-32400)hot++;
+  // A faint leak from headphones only tells us the delay. Loud clicks mean the
+  // band really is in the room recording.
+  const room=!!hit&&hit.level/32768>0.08*pk;
+  const bandPk=takePeak(b);
+  return{mic:m,band:b,dur:n/sr,sr,lag,measured:!!hit,room,hot:hot>sr*0.002,
+    micGain:Math.min(10,0.6/pk),bandGain:bandPk>0.01?Math.min(4,0.5/bandPk):1,
+    you:80,bandVol:room?30:80};
+}
+
+const REC_WORKLET=`registerProcessor('archtone-rec',class extends AudioWorkletProcessor{
+  constructor(){super();this.n=0;this.fresh();}
+  fresh(){this.b=[0,1,2].map(()=>new Int16Array(2048));}
+  process(inp){
+    const m=inp[0]&&inp[0][0],L=inp[1]&&inp[1][0],R=(inp[1]&&inp[1][1])||L;
+    if(this.n===0)this.at=currentFrame;
+    const q=x=>x>=1?32767:x<=-1?-32768:x*32767;
+    for(let i=0;i<128;i++){const k=this.n+i;
+      this.b[0][k]=m?q(m[i]):0;this.b[1][k]=L?q(L[i]):0;this.b[2][k]=R?q(R[i]):0;}
+    this.n+=128;
+    if(this.n>=2048){this.port.postMessage({at:this.at,b:this.b},this.b.map(x=>x.buffer));this.n=0;this.fresh();}
+    return true;
+  }
+});`;
+
+const Rec=(()=>{
+  const AC=()=>window.AudioContext||window.webkitAudioContext;
+  const supported=()=>{try{return !SHARED&&!!(navigator.mediaDevices?.getUserMedia&&window.indexedDB&&AC());}catch(ex){return false;}};
+  const WIRELESS=/airpods|bluetooth|buds|beats|hands-?free|bose|jabra|jbl|sony|\bw[hf]-/i;
+  const BUILT_IN=/iphone|ipad|built-?in|internal|speakerphone/i;
+  // iOS keeps its quieter call-style sound after the mic closes unless told otherwise.
+  const session=t=>{try{if(navigator.audioSession)navigator.audioSession.type=t;}catch(ex){}};
+  // Phone "voice" processing treats a guitar as noise, so all of it is off.
+  const WANT={echoCancellation:false,noiseSuppression:false,autoGainControl:false,channelCount:1};
+  const mic=extra=>navigator.mediaDevices.getUserMedia({audio:{...WANT,...extra},video:false});
+  const close=s=>s&&s.getTracks().forEach(t=>t.stop());
+
+  const LAG_KEY='jg-rec-lag'; // {wired:secs, bt:secs}, learned on this phone
+  const lags=()=>{try{const o=JSON.parse(safeLS(LAG_KEY,'{}'));return o&&typeof o==='object'?o:{};}catch(ex){return{};}};
+  const learnLag=(bt,secs)=>safeLSSet(LAG_KEY,JSON.stringify({...lags(),[bt?'bt':'wired']:secs}));
+  function guessLag(ctx,bt){
+    const known=lags()[bt?'bt':'wired'];
+    if(typeof known==='number'&&known>=0&&known<=0.6)return known;
+    const out=ctx.outputLatency;
+    return bt?Math.max(0.2,out||0):(out>0&&out<0.3?out+0.02:IS_ANDROID?0.1:0.06);
+  }
+
+  async function open(){
+    session('play-and-record');
+    let stream=null,ctx=null;
+    try{
+      stream=await mic();
+      let inputs=[];
+      try{inputs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput');}catch(ex){}
+      const bt=inputs.some(d=>WIRELESS.test(d.label));
+      // Headphone mics are made for speech, and using one drops the sound in the
+      // player's ears to phone-call quality. The phone's own mic avoids both.
+      // A wired or USB input (an audio interface, say) is left alone.
+      if(WIRELESS.test(stream.getAudioTracks()[0].label)){
+        const own=inputs.find(d=>BUILT_IN.test(d.label)&&!WIRELESS.test(d.label)&&d.deviceId);
+        if(own){close(stream);stream=await mic({deviceId:{exact:own.deviceId}}).catch(()=>mic());}
+      }
+      // Made after the mic opens: opening it can change the phone's sample rate.
+      ctx=new (AC())();
+      await Promise.race([ctx.resume(),new Promise(r=>setTimeout(r,1500))]);
+      if(ctx.state!=='running')throw Object.assign(new Error('not running'),{name:'TapAgain'});
+      return await capture(stream,ctx,bt);
+    }catch(ex){
+      close(stream);if(ctx)ctx.close().catch(()=>{});session('playback');
+      throw ex;
+    }
+  }
+  async function capture(stream,ctx,bt){
+    const sr=ctx.sampleRate,chunks=[];
+    const s={ctx,stream,bt,level:0,band:ctx.createGain(),clicks:[],t0:null,beat:0,done:false};
+    const push=(at,b)=>{
+      if(s.sealed)return;
+      chunks.push({at,b});
+      let p=0;for(let i=0;i<b[0].length;i+=4)p=Math.max(p,Math.abs(b[0][i]));
+      s.level=p/32768;
+    };
+    const src=ctx.createMediaStreamSource(stream);
+    let node=null;
+    if(ctx.audioWorklet&&window.AudioWorkletNode){
+      const url=URL.createObjectURL(new Blob([REC_WORKLET],{type:'text/javascript'}));
+      try{
+        await ctx.audioWorklet.addModule(url);
+        node=new AudioWorkletNode(ctx,'archtone-rec',{numberOfInputs:2,numberOfOutputs:1});
+        node.port.onmessage=ev=>push(ev.data.at,ev.data.b);
+        src.connect(node,0,0);s.band.connect(node,0,1);
+      }catch(ex){node=null;}
+      URL.revokeObjectURL(url);
+    }
+    if(!node){ // older web views
+      let next=null;
+      const N=4096,merge=ctx.createChannelMerger(3),split=ctx.createChannelSplitter(2);
+      node=ctx.createScriptProcessor(N,3,1);
+      s.band.channelCount=2;s.band.channelCountMode='explicit';
+      src.connect(merge,0,0);s.band.connect(split);split.connect(merge,0,1);split.connect(merge,1,2);merge.connect(node);
+      node.onaudioprocess=ev=>{
+        const b=[0,1,2].map(c=>{const f=ev.inputBuffer.getChannelData(c),o=new Int16Array(N);
+          for(let i=0;i<N;i++)o[i]=Math.max(-32768,Math.min(32767,f[i]*32767));return o;});
+        // The reported time wobbles by a few ms. Blocks follow on from each other
+        // unless one really went missing.
+        const t=Math.round(ev.playbackTime*sr)-2*N;
+        next=next!==null&&Math.abs(t-next)<N/2?next:t;
+        push(next,b);next+=N;
+      };
+    }
+    node.connect(ctx.destination); // silent, but an unconnected node never runs
+    s.node=node; // held so it can't be garbage-collected mid-take
+    s.onLost=null;
+    stream.getAudioTracks()[0].addEventListener('ended',()=>s.onLost&&s.onLost());
+    // Stops listening at once; resolves with {mic,band,…} or {why}.
+    s.finish=async()=>{
+      if(s.done)return{why:'aborted'};
+      s.done=true;
+      const guess=guessLag(ctx,bt);
+      await new Promise(r=>setTimeout(r,60)); // blocks already on their way
+      s.sealed=true;
+      close(stream);session('playback');
+      if(s.t0===null||!chunks.length)return{why:'aborted'};
+      const start=chunks[0].at,last=chunks[chunks.length-1],len=last.at+last.b[0].length-start;
+      // Placed by position, so a block lost under load leaves a gap, not a shift.
+      const join=c=>{const o=new Int16Array(len);for(const k of chunks)o.set(k.b[c],k.at-start);return o;};
+      const fr=t=>Math.round(t*sr)-start;
+      const r=buildTake({mic:join(0),left:join(1),right:join(2),sr,clicks:s.clicks.map(fr).filter(c=>c>=TAKE_RES),
+        t0:fr(s.t0),beat:s.beat,guess});
+      chunks.length=0;
+      if(r.measured)learnLag(bt,r.lag);
+      return{...r,bt};
+    };
+    return s;
+  }
+  return{supported,open,learnLag,quiet:()=>session('playback')};
+})();
+
+// Takes live in IndexedDB: the details in one store, the sound in another, so
+// listing them never loads the audio.
+const TakeStore=(()=>{
+  let dbp=null;const subs=new Set(),unsaved=new Map();
+  const db=()=>dbp||(dbp=new Promise((res,rej)=>{
+    const r=indexedDB.open('archtone-takes',1);
+    r.onupgradeneeded=()=>{r.result.createObjectStore('meta',{keyPath:'id'});r.result.createObjectStore('audio');};
+    r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);
+  }).catch(ex=>{dbp=null;throw ex;}));
+  async function tx(mode,fn){
+    const d=await db();
+    return new Promise((res,rej)=>{
+      const t=d.transaction(['meta','audio'],mode);let out;
+      t.oncomplete=()=>res(out);t.onerror=t.onabort=()=>rej(t.error||new Error('storage'));
+      try{
+        const q=fn(t.objectStore('meta'),t.objectStore('audio'));
+        if(q)q.onsuccess=()=>{out=q.result;};
+      }catch(ex){t.abort();rej(ex);} // or half a take would be kept
+    });
+  }
+  const tell=()=>subs.forEach(f=>f());
+  return{
+    subscribe(f){subs.add(f);return()=>subs.delete(f);},
+    async list(){
+      let a=[];try{a=await tx('readonly',m=>m.getAll())||[];}catch(ex){}
+      return [...[...unsaved.values()].map(x=>x.meta),...a].sort((x,y)=>y.id-x.id);
+    },
+    // False when the phone refuses it (storage full). The take then stays
+    // playable and shareable until the app closes, rather than being lost.
+    async add(meta,mic,band,replaces){
+      let ok=true;
+      try{
+        try{await navigator.storage?.persist?.();}catch(ex){}
+        await tx('readwrite',(m,a)=>{m.put(meta);a.put({mic:mic.buffer,band:band.buffer},meta.id);
+          if(replaces!=null){m.delete(replaces);a.delete(replaces);}});
+      }catch(ex){ok=false;unsaved.set(meta.id,{meta:{...meta,unsaved:true},mic,band});}
+      tell();return ok;
+    },
+    async update(meta){
+      if(unsaved.has(meta.id))unsaved.get(meta.id).meta=meta;
+      else try{await tx('readwrite',m=>m.put(meta));}catch(ex){}
+      tell();
+    },
+    async remove(id){
+      if(!unsaved.delete(id))try{await tx('readwrite',(m,a)=>{m.delete(id);a.delete(id);});}catch(ex){}
+      tell();
+    },
+    async audio(id){
+      if(unsaved.has(id))return unsaved.get(id);
+      const r=await tx('readonly',(m,a)=>a.get(id));
+      return r?{mic:new Int16Array(r.mic),band:new Int16Array(r.band)}:null;
+    },
+  };
+})();
+
+// The same little mixer plays a take live and renders it for sharing.
+function takeBuffers(ctx,take,audio){
+  const n=audio.mic.length,m=ctx.createBuffer(1,n,take.sr),b=ctx.createBuffer(2,n,take.sr);
+  const md=m.getChannelData(0),L=b.getChannelData(0),R=b.getChannelData(1);
+  for(let i=0;i<n;i++){md[i]=audio.mic[i]/32768;L[i]=audio.band[i*2]/32768;R[i]=audio.band[i*2+1]/32768;}
+  return{m,b};
+}
+function playTake(ctx,take,bufs,pos,when){
+  const limit=ctx.createDynamicsCompressor();
+  limit.threshold.value=-4;limit.knee.value=0;limit.ratio.value=20;limit.attack.value=0.002;limit.release.value=0.1;
+  limit.connect(ctx.destination);
+  const mg=ctx.createGain(),bg=ctx.createGain();mg.connect(limit);bg.connect(limit);
+  const set=t=>{mg.gain.value=t.micGain*t.you/100;bg.gain.value=t.bandGain*t.bandVol/100;};
+  set(take);
+  const src=[[bufs.m,mg,pos+take.lag],[bufs.b,bg,pos]].map(([buf,g,off])=>{
+    const s=ctx.createBufferSource();s.buffer=buf;s.connect(g);
+    if(off<buf.duration)s.start(when,off);
+    return s;
+  });
+  return{set,stop(){src.forEach(s=>{try{s.stop();}catch(ex){}s.disconnect();});limit.disconnect();}};
+}
+function wavBytes(chs,sr){
+  const n=chs[0].length,C=chs.length,out=new ArrayBuffer(44+n*C*2),v=new DataView(out);
+  const str=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i));};
+  str(0,'RIFF');v.setUint32(4,36+n*C*2,true);str(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);
+  v.setUint16(22,C,true);v.setUint32(24,sr,true);v.setUint32(28,sr*C*2,true);v.setUint16(32,C*2,true);v.setUint16(34,16,true);
+  str(36,'data');v.setUint32(40,n*C*2,true);
+  let pk=0;for(const c of chs)for(let i=0;i<n;i++)pk=Math.max(pk,Math.abs(c[i]));
+  const g=pk>0.98?0.98/pk:1,pcm=new Int16Array(out,44);
+  for(let i=0;i<n;i++)for(let c=0;c<C;c++)pcm[i*C+c]=chs[c][i]*g*32767;
+  return new Uint8Array(out);
+}
+const ShareTake=(()=>{
+  async function render(take){
+    const audio=await TakeStore.audio(take.id);
+    if(!audio)throw new Error('missing');
+    const ctx=new (window.OfflineAudioContext||window.webkitOfflineAudioContext)(2,audio.mic.length,take.sr);
+    playTake(ctx,take,takeBuffers(ctx,take,audio),0,0);
+    const r=await ctx.startRendering();
+    return wavBytes([r.getChannelData(0),r.getChannelData(1)],take.sr);
+  }
+  const fileName=t=>'Archtone - '+(t.name.replace(/[\u2013\u2014]/g,'-').replace(/[^\w \-#]+/g,'').trim().slice(0,60)||'Take')+'.wav';
+  const b64=u=>{let s='';for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(s);};
+  // 'shared' | 'cancelled' | 'downloaded' | 'failed', or {file}: it took too long
+  // to prepare and the browser wants a fresh tap before it opens the share sheet.
+  async function share(take,ready){
+    const title=take.name+' · Archtone';
+    try{
+      const P=window?.Capacitor?.Plugins,path=fileName(take);
+      if(P?.Share&&P?.Filesystem){
+        const bytes=await render(take),STEP=3*(1<<20); // whole base64 groups; one huge string can kill a web view
+        for(let i=0;i<bytes.length;i+=STEP)
+          await P.Filesystem[i?'appendFile':'writeFile']({path,data:b64(bytes.subarray(i,i+STEP)),directory:'CACHE'});
+        const{uri}=await P.Filesystem.getUri({path,directory:'CACHE'});
+        try{await P.Share.share({title,files:[uri],dialogTitle:'Share your take'});}
+        finally{if(!IS_ANDROID)P.Filesystem.deleteFile({path,directory:'CACHE'}).catch(()=>{});}
+        return 'shared';
+      }
+      const file=ready||new File([await render(take)],path,{type:'audio/wav'});
+      if(navigator.canShare?.({files:[file]})){
+        try{await navigator.share({files:[file],title});return 'shared';}
+        catch(ex){if(!ready&&ex?.name==='NotAllowedError')return{file};throw ex;}
+      }
+      const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=path;
+      document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),8000);
+      return 'downloaded';
+    }catch(ex){return /cancel|abort/i.test(String(ex?.name||'')+String(ex?.message||ex))?'cancelled':'failed';}
+  }
+  return{share};
+})();
+
+const fmtSecs=s=>{s=Math.max(0,Math.floor(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');};
+const takeInfo=t=>[t.keyName,t.bpm+' bpm',fmtSecs(t.dur),
+  new Date(t.id).toLocaleDateString(undefined,{month:'short',day:'numeric'})].join(' · ');
+const recBtn=(extra={})=>({padding:'8px 14px',borderRadius:8,cursor:'pointer',fontFamily:UI_FONT,fontSize:'0.8rem',
+  fontWeight:600,border:'1px solid '+BTN_BRD,background:'transparent',color:'var(--txt)',minHeight:44,...extra});
+
+function BottomSheet({test,title,onClose,children}){
+  return e(React.Fragment,null,
+    e('div',{onClick:onClose,style:{position:'fixed',inset:0,zIndex:299,background:'rgba(0,0,0,0.5)'}}),
+    e('div',{'data-test':test,role:'dialog','aria-label':title,style:{position:'fixed',bottom:0,left:0,right:0,zIndex:300,
+      background:BG2,borderRadius:'16px 16px 0 0',border:'1px solid '+BORDER,
+      padding:'20px 20px calc(24px + var(--sa-bottom))',boxShadow:'0 -8px 32px rgba(0,0,0,0.55)',
+      maxHeight:'80vh',overflowY:'auto',fontFamily:UI_FONT}},
+      e('div',{style:{width:40,height:4,background:BORDER,borderRadius:2,margin:'0 auto 18px'}}),
+      e('div',{style:{fontFamily:SERIF,fontSize:'1.15rem',fontWeight:700,color:'var(--scale-name)',
+        textAlign:'center',marginBottom:14}},title),
+      children));
+}
+const SHEET_MAIN={width:'100%',padding:'15px',borderRadius:10,cursor:'pointer',fontFamily:UI_FONT,fontSize:'1rem',
+  fontWeight:700,background:GOLD,border:'none',color:'#07070f',minHeight:54};
+const SHEET_GHOST={width:'100%',padding:'12px',borderRadius:10,cursor:'pointer',fontFamily:UI_FONT,fontSize:'0.88rem',
+  fontWeight:600,background:'transparent',border:'1px solid '+BORDER,color:HINT,minHeight:44,marginTop:10};
+
+// What the app can't fix on its own, and what the player can do about it.
+// onStart is missing when it's opened again from the list of takes.
+function RecTipsSheet({onStart,onClose}){
+  const [hide,setHide]=useState(false);
+  const tip=(head,body)=>e('li',{style:{padding:'8px 0',lineHeight:1.5}},
+    e('div',{style:{fontSize:'0.9rem',fontWeight:700,color:'var(--txt)'}},head),
+    e('div',{style:{fontSize:'0.82rem',color:HINT}},body));
+  return e(BottomSheet,{test:'rec-tips',title:onStart?'Before you record':'Recording tips',onClose},
+    e('ul',{style:{listStyle:'none',margin:'0 0 12px',padding:0}},
+      tip('Wired headphones sound best','Your guitar and the band stay separate, so you can balance them afterwards.'),
+      tip('No headphones? Use the speaker','Turn it up, and put the phone near your guitar or amp.'),
+      tip('Bluetooth headphones run late','They can also sound thinner while you record. If your guitar comes out behind the band, fix it afterwards with Timing.')),
+    onStart?e('label',{style:{display:'flex',alignItems:'center',gap:10,minHeight:44,marginBottom:8,
+      fontSize:'0.84rem',color:'var(--txt)',cursor:'pointer'}},
+      e('input',{type:'checkbox',checked:hide,onChange:ev=>setHide(ev.target.checked),
+        style:{width:20,height:20,accentColor:GOLD,flexShrink:0}}),'Don’t show this again'):null,
+    e('button',{style:SHEET_MAIN,onClick:()=>{if(onStart){if(hide)safeLSSet('jg-rec-tips','off');onStart();}else onClose();}},
+      onStart?'Start recording':'Got it'),
+    onStart?e('div',{style:{fontSize:'0.74rem',color:HINT,textAlign:'center',marginTop:8}},
+      'Recordings stay on this device.'):null,
+    onStart?e('button',{style:SHEET_GHOST,onClick:onClose},'Cancel'):null);
+}
+// Essentials keeps one take. Never delete one without saying so first.
+function RecLimitSheet({takes,onReplace,onPro,onClose}){
+  const one=takes.length===1;
+  return e(BottomSheet,{test:'rec-limit',title:one?'Replace your saved take?':'Your takes are still here',onClose},
+    e('div',{style:{fontSize:'0.86rem',color:'var(--txt)',textAlign:'center',lineHeight:1.55,marginBottom:16,padding:'0 8px'}},
+      one?'Free keeps one take at a time. “'+takes[0].name+'” goes once the new one is saved.'
+        :'Free keeps one take at a time. To record again, delete all but one of your '+takes.length+', or unlock Pro and keep them all.'),
+    one?e('button',{style:SHEET_MAIN,onClick:onReplace},'Record and replace'):null,
+    e('button',{style:one?SHEET_GHOST:SHEET_MAIN,onClick:onPro},'Keep every take with Pro'),
+    e('button',{style:SHEET_GHOST,onClick:onClose},'Cancel'));
+}
+
+// Time and input level while recording. Draws straight to the page, so the
+// fretboard isn't re-rendered ten times a second.
+function RecMeter({session,onFull}){
+  const time=useRef(null),bar=useRef(null);
+  useEffect(()=>{
+    let shown=0;
+    const id=setInterval(()=>{
+      const t=session.t0===null?0:session.ctx.currentTime-session.t0;
+      if(time.current)time.current.textContent=fmtSecs(t);
+      shown=Math.max(session.level,shown*0.8);
+      if(bar.current)bar.current.style.transform='scaleX('+Math.min(1,Math.sqrt(shown)).toFixed(3)+')';
+      if(t>=TAKE_MAX_SECS)onFull();
+    },100);
+    return()=>clearInterval(id);
+  },[session]); // eslint-disable-line react-hooks/exhaustive-deps
+  return e('div',{'data-test':'rec-on',role:'status','aria-label':'Recording',style:{display:'flex',alignItems:'center',gap:10,
+    marginBottom:10,padding:'8px 12px',borderRadius:8,border:'1px solid #FF6B6B66',background:BG2,fontFamily:UI_FONT}},
+    e('span',{'aria-hidden':true,style:{width:12,height:12,borderRadius:'50%',background:'#FF3B3B',flexShrink:0}}),
+    e('span',{style:{fontSize:'0.8rem',fontWeight:700,color:A_RED}},'Recording'),
+    e('span',{ref:time,style:{fontSize:'0.8rem',color:'var(--txt)',fontVariantNumeric:'tabular-nums',minWidth:34}},'0:00'),
+    e('div',{'aria-hidden':true,style:{flex:1,height:8,borderRadius:4,background:BORDER,overflow:'hidden'}},
+      e('div',{ref:bar,style:{height:'100%',background:'#4ECDC4',transformOrigin:'left',transform:'scaleX(0)'}})));
+}
+
+function TakeCard({take,open,onToggle}){
+  const [t,setT]=useState(take);            // local copy, so sliders feel instant
+  const [playing,setPlaying]=useState(false);
+  const [pos,setPos]=useState(0);
+  const [busy,setBusy]=useState('');        // '' | 'load' | 'share'
+  const [note,setNote]=useState('');
+  const [renaming,setRenaming]=useState(null);
+  const [sure,setSure]=useState(false);
+  const live=useRef(null);                  // {ctx,bufs,voice,from,began}
+  const ready=useRef(null);                 // rendered file waiting for a second tap
+  const tRef=useRef(t);tRef.current=t;
+  const posRef=useRef(0);
+  const at=p=>{posRef.current=p;setPos(p);};
+  const now=()=>{const l=live.current;return l&&l.voice?Math.min(t.dur,l.from+Math.max(0,l.ctx.currentTime-l.began)):posRef.current;};
+  const halt=()=>{const l=live.current;if(l&&l.voice){l.voice.stop();l.voice=null;}};
+  const begin=p=>{const l=live.current;halt();l.from=p;l.began=l.ctx.currentTime+0.05;l.voice=playTake(l.ctx,tRef.current,l.bufs,p,l.began);};
+  const shut=()=>{halt();const l=live.current;live.current=null;if(l)l.ctx.close().catch(()=>{});setPlaying(false);};
+  useEffect(()=>()=>{halt();const l=live.current;live.current=null;if(l)l.ctx.close().catch(()=>{});},[]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(()=>{if(!open)shut();},[open]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(()=>{
+    if(!playing)return;
+    const id=setInterval(()=>{const p=now();at(p);if(p>=tRef.current.dur-0.02){shut();at(0);}},100);
+    return()=>clearInterval(id);
+  },[playing]); // eslint-disable-line react-hooks/exhaustive-deps
+  async function toggle(){
+    if(busy)return;
+    if(playing){at(now());shut();return;}
+    setNote('');setBusy('load');
+    Rec.quiet();
+    const ctx=new (window.AudioContext||window.webkitAudioContext)();
+    ctx.resume(); // inside the tap, before anything async
+    const l={ctx,voice:null};live.current=l;
+    try{
+      const audio=await TakeStore.audio(take.id);
+      if(live.current!==l){return;}
+      if(!audio)throw new Error('missing');
+      l.bufs=takeBuffers(ctx,take,audio);
+      begin(posRef.current);setPlaying(true);
+    }catch(ex){if(live.current===l)shut();setNote('This take couldn’t be opened.');}
+    finally{setBusy('');}
+  }
+  const change=(patch,restart)=>{
+    const next={...tRef.current,...patch};tRef.current=next;setT(next);ready.current=null;
+    const l=live.current;
+    if(l&&l.voice){if(restart){const p=now();begin(p);}else l.voice.set(next);}
+    return next;
+  };
+  const keep=()=>TakeStore.update(tRef.current);
+  const nudge=d=>{const lag=Math.max(0,Math.min(0.6,Math.round((tRef.current.lag+d)*1000)/1000));
+    change({lag},true);keep();if(!t.room)Rec.learnLag(t.bt,lag);};
+  async function send(){
+    if(busy)return;
+    setNote('');setBusy('share');
+    const r=await ShareTake.share(tRef.current,ready.current);
+    setBusy('');
+    if(r&&r.file){ready.current=r.file;setNote('Ready. Tap Share again to send it.');return;}
+    track('take.shared',{result:r});
+    if(r==='failed')setNote('Sharing didn’t work. Please try again.');
+    if(r==='downloaded')setNote('Saved to your downloads.');
+  }
+  const slider=(label,key)=>e('label',{style:{display:'flex',alignItems:'center',gap:10,minHeight:40,fontSize:'0.78rem',color:'var(--txt)'}},
+    e('span',{style:{width:52,flexShrink:0}},label),
+    e('input',{type:'range',min:0,max:100,step:1,value:t[key],'aria-label':label+' volume',
+      onChange:ev=>change({[key]:+ev.target.value}),onPointerUp:keep,onKeyUp:keep,onBlur:keep,
+      style:{flex:1,minWidth:0,accentColor:GOLD,cursor:'pointer'}}));
+  return e('div',{'data-test':'take',style:{border:'1px solid '+(open?GOLD+'66':BORDER),borderRadius:8,background:BG2,marginBottom:6,fontFamily:UI_FONT}},
+    e('button',{onClick:onToggle,'aria-expanded':open?'true':'false',style:{display:'flex',alignItems:'center',gap:10,width:'100%',
+      padding:'10px 12px',background:'transparent',border:'none',cursor:'pointer',textAlign:'left',minHeight:52,fontFamily:UI_FONT}},
+      e('span',{style:{flex:1,minWidth:0}},
+        e('span',{style:{display:'block',fontSize:'0.88rem',fontWeight:700,color:'var(--txt)',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},t.name),
+        e('span',{style:{display:'block',fontSize:'0.74rem',color:HINT,marginTop:2}},takeInfo(t))),
+      e('span',{'aria-hidden':true,style:{color:HINT,fontSize:'0.8rem'}},open?'▲':'▼')),
+    open?e('div',{style:{padding:'0 12px 12px'}},
+      t.unsaved?e('div',{role:'alert',style:{fontSize:'0.78rem',color:A_WARN,lineHeight:1.5,marginBottom:8}},
+        'This device is out of space, so this take will be gone when you close the app. Share it now to keep it.'):null,
+      e('div',{style:{display:'flex',alignItems:'center',gap:10}},
+        e('button',{'data-test':'take-play',onClick:toggle,'aria-label':playing?'Pause':'Play take',style:{width:52,height:48,borderRadius:10,border:'none',
+          cursor:'pointer',flexShrink:0,background:'#1a9944',display:'flex',alignItems:'center',justifyContent:'center',opacity:busy==='load'?0.6:1}},
+          e('svg',{width:18,height:18,viewBox:'0 0 18 18'},playing
+            ?e('path',{d:'M3 2h4v14H3zM11 2h4v14h-4z',fill:'white'}):e('polygon',{points:'3,1 17,9 3,17',fill:'white'}))),
+        e('input',{type:'range',min:0,max:t.dur,step:0.1,value:pos,'aria-label':'Position',
+          onChange:ev=>{const p=+ev.target.value;at(p);if(playing)begin(p);},
+          style:{flex:1,minWidth:0,accentColor:GOLD,cursor:'pointer'}}),
+        e('span',{style:{fontSize:'0.74rem',color:HINT,fontVariantNumeric:'tabular-nums',minWidth:64,textAlign:'right'}},fmtSecs(pos)+' / '+fmtSecs(t.dur))),
+      e('div',{style:{marginTop:8}},slider(t.room?'Room':'You','you'),slider('Band','bandVol')),
+      t.room?e('div',{style:{fontSize:'0.74rem',color:HINT,lineHeight:1.5,margin:'2px 0 4px'}},
+        'Recorded with the speaker on, so Room has your guitar and the band. Band adds more of the original track.'):null,
+      e('div',{style:{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap',fontSize:'0.78rem',color:'var(--txt)'}},
+        e('span',{style:{width:52,flexShrink:0}},'Timing'),
+        e('button',{'data-test':'take-earlier',style:recBtn(),onClick:()=>nudge(0.01)},'◀ Earlier'),
+        e('button',{'data-test':'take-later',style:recBtn(),onClick:()=>nudge(-0.01)},'Later ▶')),
+      e('div',{style:{fontSize:'0.74rem',color:HINT,lineHeight:1.5,margin:'6px 0 10px'}},
+        'If your guitar sounds behind the band, tap Earlier.'),
+      t.hot?e('div',{style:{fontSize:'0.74rem',color:A_WARN,lineHeight:1.5,marginBottom:10}},
+        'Some of this was too loud for the mic. Next time, move the phone back a little.'):null,
+      renaming!==null
+        ?e('form',{onSubmit:ev=>{ev.preventDefault();const name=renaming.trim().slice(0,60);if(name){change({name});keep();}setRenaming(null);},
+            style:{display:'flex',gap:8}},
+            e('input',{value:renaming,maxLength:60,autoFocus:true,'aria-label':'Take name',onChange:ev=>setRenaming(ev.target.value),
+              style:{flex:1,minWidth:0,padding:'8px 10px',borderRadius:8,border:'1px solid '+BORDER,background:'var(--bg)',
+                color:'var(--txt)',fontFamily:UI_FONT,fontSize:'1rem',minHeight:44}}),
+            e('button',{type:'submit',style:recBtn({color:GOLD_TXT})},'Save'))
+        :e('div',{style:{display:'flex',gap:8,flexWrap:'wrap'}},
+            e('button',{'data-test':'take-share',style:recBtn({color:GOLD_TXT}),onClick:send},busy==='share'?'Preparing…':'Share'),
+            e('button',{style:recBtn(),onClick:()=>setRenaming(t.name)},'Rename'),
+            e('button',{'data-test':'take-delete',style:recBtn({marginLeft:'auto',color:A_RED}),onBlur:()=>setSure(false),
+              onClick:()=>{if(sure){shut();TakeStore.remove(take.id);}else setSure(true);}},sure?'Delete for good?':'Delete')),
+      note?e('div',{role:'status',style:{fontSize:'0.78rem',color:'var(--txt)',marginTop:10,lineHeight:1.5}},note):null
+    ):null);
 }
 
 // Locked progressions can be heard before they're bought: tapping one plays its
@@ -4111,7 +4652,7 @@ function IIVIView({shared,keyIdx,dotMode,setDotMode,level,profile,onPlayStateCha
       }
       if(metronomeRef.current && clickBufsRef.current){
         const buf=beat%4===0?clickBufsRef.current.accent:clickBufsRef.current.normal;
-        playClick(ctx,buf,nextTimeRef.current);
+        playClick(ctx,buf,nextTimeRef.current,recRef.current&&recRef.current.band);
       }
       // Ride cymbal — swing 8ths with pattern variation
       if(rideRef.current&&clickBufsRef.current){
@@ -4170,14 +4711,15 @@ function IIVIView({shared,keyIdx,dotMode,setDotMode,level,profile,onPlayStateCha
     track(finished?'preview.finished':'preview.unlock',{form:f});
     onUpgrade(FORM_DEFS[f].lbl,true);
   }
-  function startPlayback(previewCtx){
+  // `rec` is an open recording session (see Rec); its context comes in as previewCtx.
+  function startPlayback(previewCtx,rec){
     if(!previewCtx&&(countIn>0||startingRef.current)) return; // sync guard — starting state is async
     startingRef.current=true;
     setStarting(true);
     setEditingBar(-1);
     // Start from the currently highlighted bar (default bar 0) instead of always
     // restarting the form from the top.
-    const startBar=previewCtx||sharedLocked?0:Math.min(Math.max(0,activeChordIdx||0),barsRef.current.length-1);
+    const startBar=(previewCtx&&!rec)||sharedLocked?0:Math.min(Math.max(0,activeChordIdx||0),barsRef.current.length-1);
     const beatDur=60/bpmRef.current;
     setCountIn(4);
     const ctx=previewCtx||new (window.AudioContext||window.webkitAudioContext)();
@@ -4187,6 +4729,7 @@ function IIVIView({shared,keyIdx,dotMode,setDotMode,level,profile,onPlayStateCha
     comp.threshold.value=-18;comp.knee.value=8;comp.ratio.value=4;
     comp.attack.value=0.003;comp.release.value=0.15;
     comp.connect(ctx.destination);
+    if(rec) comp.connect(rec.band);
     compRef.current=comp;
     // ── Mix bus: stereo placement + a shared room ────────────────────
     // Everything used to run mono, dead centre, bone dry, straight into the
@@ -4237,7 +4780,8 @@ function IIVIView({shared,keyIdx,dotMode,setDotMode,level,profile,onPlayStateCha
     countInTimersRef.current=[];
     for(let i=0;i<4;i++){
       const t=ctx.currentTime+0.05+i*beatDur;
-      playClick(ctx,i===0?clickBufsRef.current.accent:clickBufsRef.current.normal,t);
+      playClick(ctx,i===0?clickBufsRef.current.accent:clickBufsRef.current.normal,t,rec&&rec.band);
+      if(rec) rec.clicks.push(t);
       const delay=Math.max(0,(t-ctx.currentTime)*1000);
       countInTimersRef.current.push(setTimeout(()=>{setCountIn(3-i);},delay));
     }
@@ -4248,6 +4792,7 @@ function IIVIView({shared,keyIdx,dotMode,setDotMode,level,profile,onPlayStateCha
       // invIdxs already voice-led by the auto-VL effect; respect any manual overrides.
       setActiveChordIdx(startBar);
       nextTimeRef.current=ctx.currentTime+0.05;
+      if(rec){rec.t0=nextTimeRef.current;rec.beat=beatDur;}
       beatRef.current=startBar*4;
       loopCountRef.current=0;
       playPracticedRef.current=false;
@@ -4261,6 +4806,7 @@ function IIVIView({shared,keyIdx,dotMode,setDotMode,level,profile,onPlayStateCha
   }
 
   function stopPlayback(){
+    finishRec();
     countInTimersRef.current.forEach(clearTimeout);
     countInTimersRef.current=[];
     startingRef.current=false;
@@ -4274,6 +4820,90 @@ function IIVIView({shared,keyIdx,dotMode,setDotMode,level,profile,onPlayStateCha
     setIsPlaying(false);setStarting(false);setCountIn(0);setPlayingChordIdx(null);setPlayingBar(null);
     setPreviewForm(null);
   }
+
+  // ── Recording ─────────────────────────────────────────────────────────
+  const recRef=useRef(null);                       // the session being recorded
+  const [recOn,setRecOn]=useState(null);           // same, for drawing
+  const [recArmed,setRecArmed]=useState(null);     // mic is open, band about to start
+  const [recBusy,setRecBusy]=useState('');         // '' | 'mic' (opening it) | 'save'
+  const [recSheet,setRecSheet]=useState(null);     // 'limit' | 'tips' | 'help'
+  const [recMsg,setRecMsg]=useState('');
+  const [takes,setTakes]=useState([]);
+  const [showTakes,setShowTakes]=useState(false);
+  const [openTake,setOpenTake]=useState(null);
+  const canRecord=!shared&&Rec.supported();
+  const mountedRef=useRef(true);
+  const replacesRef=useRef(null);                  // take id the next one replaces
+  useEffect(()=>{
+    if(!canRecord) return;
+    let live=true;mountedRef.current=true;
+    const load=()=>TakeStore.list().then(a=>{if(live)setTakes(a);});
+    load();
+    const off=TakeStore.subscribe(load);
+    return ()=>{live=false;mountedRef.current=false;off();};
+  },[]); // eslint-disable-line react-hooks/exhaustive-deps
+  function askRecord(){
+    setRecMsg('');replacesRef.current=null;
+    if(isEss&&takes.length>=FREE_TAKES) setRecSheet('limit');
+    else tipsOrRecord();
+  }
+  function tipsOrRecord(){
+    if(safeLS('jg-rec-tips')==='off') openMic();
+    else setRecSheet('tips');
+  }
+  async function openMic(){
+    setRecSheet(null);
+    if(recBusy||recRef.current||startingRef.current) return;
+    setRecBusy('mic');
+    try{
+      const s=await Rec.open();
+      if(!mountedRef.current||startingRef.current||audioCtxRef.current){s.finish();s.ctx.close();return;}
+      setRecArmed(s); // the effect below starts the band with up-to-date settings
+    }catch(ex){
+      const n=ex&&ex.name;
+      track('take.mic_failed',{reason:n||'unknown'});
+      setRecMsg(n==='NotAllowedError'||n==='SecurityError'
+        ?'Archtone can’t use the microphone yet. Allow it in your '+(window?.Capacitor?.isNativePlatform?.()?'phone’s Settings, under Archtone':'browser’s site settings')+', then try again.'
+        :n==='NotFoundError'?'No microphone was found.'
+        :n==='TapAgain'?'The microphone is ready. Tap Record again.'
+        :'The microphone wouldn’t start. Close any other app that’s using it, then try again.');
+    }finally{setRecBusy('');}
+  }
+  useEffect(()=>{
+    if(!recArmed) return;
+    const s=recArmed;setRecArmed(null);
+    s.meta={name:shareName,form,keyName:KEYS[keyIdx].name+(SHARE_MINOR.has(form)?' minor':''),bpm};
+    s.replaces=replacesRef.current;replacesRef.current=null;
+    s.onLost=()=>{if(recRef.current===s)stopPlayback();};
+    recRef.current=s;setRecOn(s);
+    track('take.started',{form,bt:s.bt});
+    startPlayback(s.ctx,s);
+  },[recArmed]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Every way playback can end comes through here, so a take is never dropped.
+  async function finishRec(){
+    const s=recRef.current;
+    if(!s) return;
+    recRef.current=null;setRecOn(null);setRecBusy('save');
+    const r=await s.finish().catch(()=>({why:'failed'}));
+    if(r.why){
+      setRecBusy('');
+      if(r.why==='silent') setRecMsg('The microphone didn’t pick anything up, so nothing was saved. Check that nothing is covering it.');
+      else if(r.why==='failed') setRecMsg('Something went wrong and this take couldn’t be saved. A shorter one may work.');
+      else if(r.why==='short') setRecMsg('That one was too short to save.');
+      return;
+    }
+    const{mic,band,...info}=r,id=Date.now();
+    const ok=await TakeStore.add({id,...s.meta,...info},mic,band,s.replaces);
+    setRecBusy('');
+    track('take.finished',{form:s.meta.form,secs:Math.round(r.dur),room:r.room,bt:r.bt,measured:r.measured,saved:ok});
+    setShowTakes(true);setOpenTake(id);
+  }
+  // A phone mutes the mic once the app is in the background, so end the take there.
+  useEffect(()=>{
+    const f=()=>{if(document.visibilityState==='hidden'&&recRef.current)stopPlayback();};
+    document.addEventListener('visibilitychange',f);
+    return ()=>document.removeEventListener('visibilitychange',f);
+  },[]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function handleTap(){
     const now=Date.now();
@@ -4303,6 +4933,7 @@ function IIVIView({shared,keyIdx,dotMode,setDotMode,level,profile,onPlayStateCha
 
   // cleanup on unmount
   useEffect(()=>()=>{
+    finishRec();
     genRef.current++;
     clearTimeout(timerRef.current);
     countInTimersRef.current.forEach(clearTimeout);countInTimersRef.current=[];
@@ -4311,6 +4942,7 @@ function IIVIView({shared,keyIdx,dotMode,setDotMode,level,profile,onPlayStateCha
 
   // stop when key or mode changes
   useEffect(()=>{
+    finishRec();
     genRef.current++;
     clearTimeout(timerRef.current);
     if(audioCtxRef.current){audioCtxRef.current.close();audioCtxRef.current=null;}
@@ -4405,7 +5037,8 @@ function IIVIView({shared,keyIdx,dotMode,setDotMode,level,profile,onPlayStateCha
     )
   );
   const [shareMsg,setShareMsg]=useState('');
-  const shareTitle=(form==='custom'?chords.map(c=>c.name).join(' – ')
+  const shareName=form==='custom'?chords.map(c=>c.name).join(' – '):SHARE_NAMES[form];
+  const shareTitle=(form==='custom'?shareName
     :SHARE_NAMES[form]+' in '+KEYS[keyIdx].name+(SHARE_MINOR.has(form)?' minor':''));
   async function shareProgression(){
     const url=buildShareUrl({form,key:keyIdx,vType,strSet:ssIdx,bpm,prog:customProg});
@@ -4642,6 +5275,28 @@ function IIVIView({shared,keyIdx,dotMode,setDotMode,level,profile,onPlayStateCha
         )
       )
     ),
+    // Recording: a level meter while it runs, otherwise Record + saved takes
+    recOn?e(RecMeter,{session:recOn,onFull:stopPlayback}):null,
+    canRecord&&!recOn&&!isPlaying&&!starting&&!previewForm?e('div',{style:{marginBottom:10}},
+      e('div',{style:{display:'flex',alignItems:'center',gap:8}},
+        e('button',{'data-test':'rec-start','data-tour':'play-record',onClick:askRecord,disabled:!!recBusy,
+          style:recBtn({display:'flex',alignItems:'center',gap:8})},
+          e('span',{'aria-hidden':true,style:{width:12,height:12,borderRadius:'50%',background:'#FF3B3B',flexShrink:0}}),
+          recBusy==='mic'?'Opening the mic…':recBusy?'Saving your take…':'Record yourself'),
+        takes.length?e('button',{'data-test':'takes-toggle','aria-expanded':showTakes?'true':'false',onClick:()=>setShowTakes(v=>!v),
+          style:recBtn({marginLeft:'auto',color:GOLD_TXT})},
+          'My takes ('+takes.length+') '+(showTakes?'▲':'▼')):null),
+      recMsg?e('div',{role:'status','data-test':'rec-msg',style:{fontSize:'0.8rem',color:'var(--txt)',fontFamily:UI_FONT,lineHeight:1.5,marginTop:8}},recMsg):null,
+      showTakes&&takes.length?e('div',{style:{marginTop:8}},
+        takes.map(t=>e(TakeCard,{key:t.id,take:t,open:openTake===t.id,onToggle:()=>setOpenTake(o=>o===t.id?null:t.id)})),
+        e('button',{onClick:()=>setRecSheet('help'),style:{background:'transparent',border:'none',cursor:'pointer',minHeight:44,
+          padding:'0 4px',fontFamily:UI_FONT,fontSize:'0.78rem',color:HINT,textDecoration:'underline'}},'Recording tips')):null
+    ):null,
+    recSheet==='limit'?e(RecLimitSheet,{takes,onClose:()=>setRecSheet(null),
+      onReplace:()=>{replacesRef.current=takes[0].id;tipsOrRecord();},
+      onPro:()=>{setRecSheet(null);onUpgrade('Unlimited recording');}}):null,
+    recSheet==='tips'?e(RecTipsSheet,{onStart:openMic,onClose:()=>setRecSheet(null)}):null,
+    recSheet==='help'?e(RecTipsSheet,{onClose:()=>setRecSheet(null)}):null,
     // Bass EQ panel
     showEq?e('div',{style:{
       marginBottom:isPlaying?0:10,padding:'10px 14px',background:BG2,

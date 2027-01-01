@@ -32,4 +32,9 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Recording yourself on the Play tab. Asked for on the first Record tap. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- Keep the app available to devices without a microphone. -->
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 </manifest>

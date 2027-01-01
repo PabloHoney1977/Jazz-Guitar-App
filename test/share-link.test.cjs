@@ -73,7 +73,7 @@ test('locked material on a shared page is capped from bar 1', () => {
   assert.ok(SRC.includes("const sharedLocked=!!shared&&(form!=='major'||vType!=='shell');"));
   assert.ok(SRC.includes("capRef.current=previewForm||(sharedLocked?form:null);"));
   assert.ok(SRC.includes('const pf=capRef.current;'));
-  assert.ok(SRC.includes('const startBar=previewCtx||sharedLocked?0:'), 'starting at bar 9 would skip the cap');
+  assert.ok(SRC.includes('const startBar=(previewCtx&&!rec)||sharedLocked?0:'), 'starting at bar 9 would skip the cap');
 });
 
 test('the link card shown in chat apps points at a file that exists', () => {
