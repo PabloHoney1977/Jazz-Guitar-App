@@ -1318,40 +1318,6 @@ function UpgradeSheet({feature,onClose,onUnlock,trialUsed,trialActive,onTrial,on
   );
 }
 
-// ── RatePromptSheet ──────────────────────────────────────────────────
-// Fires at a positive moment (streak milestone) to ask happy users for an
-// App Store review via the native prompt, and route anyone less than
-// delighted to Contact Support instead of leaving a public bad review.
-function RatePromptSheet({onClose,onYes,onNo}){
-  return e(React.Fragment,null,
-    e('div',{onClick:onClose,style:{position:'fixed',inset:0,zIndex:299,background:'rgba(0,0,0,0.5)'}}),
-    e('div',{style:{position:'fixed',bottom:0,left:0,right:0,zIndex:300,
-      background:BG2,borderRadius:'16px 16px 0 0',
-      border:'1px solid '+BORDER,padding:'20px 20px 36px',
-      boxShadow:'0 -8px 32px rgba(0,0,0,0.55)'}},
-      e('div',{style:{width:40,height:4,background:BORDER,borderRadius:2,margin:'0 auto 18px'}}),
-      e('div',{style:{fontSize:'1.6rem',textAlign:'center',marginBottom:8}},'🎸'),
-      e('div',{style:{fontFamily:SERIF,fontSize:'1.15rem',fontWeight:700,
-        color:'var(--scale-name)',textAlign:'center',marginBottom:8}},
-        'Enjoying Archtone?'),
-      e('div',{style:{fontSize:'0.82rem',color:HINT,textAlign:'center',
-        marginBottom:20,fontFamily:UI_FONT,lineHeight:1.5,padding:'0 8px'}},
-        'You\'ve been putting in real practice time. Mind leaving a quick rating?'),
-      e('button',{onClick:onYes,style:{
-        width:'100%',padding:'15px',borderRadius:10,cursor:'pointer',
-        fontFamily:UI_FONT,fontSize:'1rem',fontWeight:700,
-        background:GOLD,border:'none',color:'#07070f',minHeight:54,marginBottom:10}},
-        'Yes, rate it ⭐'),
-      e('button',{onClick:onNo,style:{
-        width:'100%',padding:'12px',borderRadius:10,cursor:'pointer',
-        fontFamily:UI_FONT,fontSize:'0.88rem',fontWeight:600,
-        background:'transparent',border:'1px solid '+BORDER,
-        color:HINT,minHeight:44}},
-        'Not really')
-    )
-  );
-}
-
 // Keys that can only exist if this install predates the Archtone rename — i.e.
 // the person actually used the app back when it was called Jazz Guitar Lab.
 // Deliberately excludes the keys the app writes for *everyone* within seconds
@@ -5281,7 +5247,7 @@ function VoiceLeadingDiagram(){
 // this lives at module scope to survive the remount). Cleared on full reload,
 // so a fresh app open still starts you at your current stage.
 let guideReturn=null; // {scrollY, stagesOpen} | null
-function GuideView({openPreset,level,profile,streak,lastPracticeDay,bestStreak,onUpgrade,onPracticed}){
+function GuideView({openPreset,level,profile,streak,lastPracticeDay,bestStreak,onUpgrade,onPracticed,onStageDone}){
   // Goal-based suggested starting stage — a dismissible nudge, not a redirect.
   // Only surfaced for intermediate/advanced users (beginners are best served
   // by the default in-order start at Stage 1).
@@ -5365,11 +5331,12 @@ function GuideView({openPreset,level,profile,streak,lastPracticeDay,bestStreak,o
     };
   },[]);// eslint-disable-line react-hooks/exhaustive-deps
   function togDone(id){
-    setDone(s=>{
-      const isNowDone=!s[id];
-      if(isNowDone){setJustDone(id);setTimeout(()=>setJustDone(d=>d===id?null:d),1200);track('guide.stage.completed',{stage_id:id});}
-      return {...s,[id]:isNowDone?true:undefined};
-    });
+    const isNowDone=!done[id];
+    setDone(s=>({...s,[id]:isNowDone?true:undefined}));
+    if(!isNowDone) return;
+    setJustDone(id);setTimeout(()=>setJustDone(d=>d===id?null:d),1200);
+    track('guide.stage.completed',{stage_id:id});
+    onStageDone?.(stages.filter(st=>done[st.id]||st.id===id).length);
   }
   const S={marginBottom:14,padding:'14px 16px',background:BG2,border:'1px solid '+BORDER,borderRadius:8};
   const H={fontFamily:SERIF,fontSize:'1.15rem',fontWeight:700,color:'var(--scale-name)',marginBottom:8};
@@ -6294,7 +6261,7 @@ function App(){
   const [streakAnim,setStreakAnim]=useState(false);
   const [streakAnimPending,setStreakAnimPending]=useState(false);
   const [streakMilestone,setStreakMilestone]=useState(null); // day count at which milestone fires
-  const [ratePrompt,setRatePrompt]=useState(false);
+  const [ratePending,setRatePending]=useState(false); // a rating ask is waiting for a quiet moment
 
   // ── Android hardware / gesture back ────────────────────────────────
   // The app is one page with no history stack, so Capacitor's default back
@@ -6311,7 +6278,6 @@ function App(){
     if(popTerm){setPopTerm(null);return true;}
     if(upgradeSheet){setUpgradeSheet(null);return true;}
     if(aboutOpen){setAboutOpen(false);return true;}
-    if(ratePrompt){setRatePrompt(false);return true;}
     if(streakMilestone){setStreakMilestone(null);return true;}
     if(keyOpen){setKeyOpen(false);return true;}
     if(showOnboard){skipOnboard();return true;}
@@ -6343,11 +6309,14 @@ function App(){
     }
   },[iiviPlaying,streakAnimPending]);
 
-  // Ask for a rating at a positive moment (streak milestones), routing anyone
-  // who isn't delighted to Contact Support instead of a public bad review.
-  // A 'yes' locks it out permanently; a decline gets a 60-day cooldown before
-  // asking again (SKStoreReviewController throttles further on top of this).
+  // Ask for a rating after a win: a streak milestone, or the third finished
+  // Guide stage (most people never reach a 7-day streak). This goes STRAIGHT to
+  // the store's own prompt. Never put a question of ours in front of it
+  // ("Enjoying the app?"): Google Play's in-app review rules ban opinion
+  // questions before the card, and App Review 5.6.1 disallows custom prompts.
+  // Unhappy people still have Contact Support in the ··· menu.
   const RATE_MILESTONES=[7,60,180];
+  const RATE_STAGES=3;
   // Share the streak card. `source` is where it was tapped (milestone | menu).
   async function shareStreak(source){
     const best=Math.max(bestStreak,streak);
@@ -6355,27 +6324,28 @@ function App(){
     const result=await ShareCard.share({streak,best,days});
     track('share.streak',{source,result,streak,level});
   }
-  function maybeAskRate(newStreak){
-    if(safeLS('jg-rate-asked','')==='yes') return;
-    if(!RATE_MILESTONES.includes(newStreak)) return;
+  function queueRateAsk(){
+    if(!Rate.isNative()) return;
+    if(safeLS('jg-rate-asked','')==='yes') return; // already rated via the old sheet
     const lastAsk=safeLS('jg-rate-last-ask','');
     const daysSinceAsk=lastAsk?Math.floor((Date.now()-new Date(lastAsk+'T00:00:00'))/86400000):Infinity;
     if(daysSinceAsk<60) return;
-    safeLSSet('jg-rate-last-ask',localDateStr());
-    // Delay past the streak-milestone card's own auto-dismiss so the two don't stack.
-    setTimeout(()=>{setRatePrompt(true);track('rating.prompt.shown',{streak:newStreak,level});},MILESTONE_MS+200);
+    setRatePending(true);
   }
-  function onRateYes(){
-    setRatePrompt(false);
-    safeLSSet('jg-rate-asked','yes');
-    track('rating.prompt.yes',{level});
-    Rate.request();
-  }
-  function onRateNo(){
-    setRatePrompt(false);
-    track('rating.prompt.no',{level});
-    window.open(SUPPORT_URL,'_blank','noopener,noreferrer');
-  }
+  // Hold the ask until nothing else is on screen and the band has stopped, so
+  // it never covers the streak card, a sheet or someone mid-chorus.
+  const rateBlocked=iiviPlaying||!!streakMilestone||!!upgradeSheet||aboutOpen||renameNotice
+    ||themeNoticeVisible||showOnboard||overviewStep!==null||pageTourStep!==null;
+  useEffect(()=>{
+    if(!ratePending||rateBlocked) return;
+    const t=setTimeout(()=>{
+      setRatePending(false);
+      safeLSSet('jg-rate-last-ask',localDateStr());
+      track('rating.prompt.requested',{level});
+      Rate.request();
+    },1200);
+    return ()=>clearTimeout(t);
+  },[ratePending,rateBlocked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function markPracticed(){
     const today=localDateStr();
@@ -6396,7 +6366,7 @@ function App(){
       setTimeout(()=>setStreakMilestone(null),MILESTONE_MS);
       track('streak.milestone',{days:newStreak,level});
     }
-    maybeAskRate(newStreak);
+    if(RATE_MILESTONES.includes(newStreak)) queueRateAsk();
     if(iiviPlaying){
       setStreakAnimPending(true);
     } else {
@@ -6731,7 +6701,8 @@ function App(){
     viewMode==='custom'?e(CustomChordView,{customRoot,setCustomRoot,customTypeIdx,setCustomTypeIdx,level:effectiveLevel,dotMode,setDotMode,onFindInKey:findInKey,vType:customVType,setVType:setCustomVType,onUpgrade:showUpgrade,ssIdx,setSsIdx,invIdx,setInvIdx,shellIdx,setShellIdx}):null,
 
     // ── GUIDE / PATH VIEW ────────────────────────────────────────────
-    viewMode==='guide'?e(GuideView,{openPreset,level:effectiveLevel,profile:onboardProfile,streak,lastPracticeDay,bestStreak,onUpgrade:showUpgrade,onPracticed:markPracticed}):null,
+    viewMode==='guide'?e(GuideView,{openPreset,level:effectiveLevel,profile:onboardProfile,streak,lastPracticeDay,bestStreak,onUpgrade:showUpgrade,onPracticed:markPracticed,
+      onStageDone:n=>{if(n===RATE_STAGES)queueRateAsk();}}):null,
 
     // ── TRAIN HUB (Ear + Fretboard) ──────────────────────────────────
     viewMode==='quiz'?e(TrainView,{level:effectiveLevel,profile:onboardProfile,onPracticed:markPracticed,onUpgrade:showUpgrade,pedalRef:earPedalRef}):null,
@@ -6976,7 +6947,7 @@ function App(){
               streakMilestone===7
                 ?'A 7-day streak shows real commitment. Pro unlocks jazz standards, advanced voicings, and all ear training modes.'
                 :'30 days. You\'ve earned it — Pro unlocks Blue Bossa, Autumn Leaves, Stella, and more. One price, forever.'),
-            e('button',{onClick:()=>{setStreakMilestone(null);onUpgrade('Pro');},style:{
+            e('button',{onClick:()=>{setStreakMilestone(null);showUpgrade('Pro');},style:{
               display:'block',margin:'0 auto',padding:'9px 24px',borderRadius:6,cursor:'pointer',
               fontFamily:UI_FONT,fontSize:'0.82rem',fontWeight:700,
               border:'1px solid '+GOLD,background:GOLD,color:'#07070f',minHeight:40}},
@@ -6995,8 +6966,6 @@ function App(){
       )
     ):null,
 
-    // ── Rate prompt ──────────────────────────────────────────────────
-    ratePrompt&&!renameNotice&&!themeNoticeVisible?e(RatePromptSheet,{onClose:()=>setRatePrompt(false),onYes:onRateYes,onNo:onRateNo}):null,
 
     // ── Rename notice (once, existing users only, never over a tour) ──
     renameNotice&&!showOnboard&&overviewStep===null

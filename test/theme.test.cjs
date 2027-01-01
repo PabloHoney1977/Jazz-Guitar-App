@@ -89,8 +89,8 @@ test('theme-change notice only targets people the update visibly changed', () =>
     'everyone else must be marked done on first run so it can never fire later');
   assert.ok(has('const [themeNoticeDeferred]=useState(()=>renameNotice);'),
     'must not show on the same launch as the rename notice');
-  assert.ok(/ratePrompt&&!renameNotice&&!themeNoticeVisible\?e\(RatePromptSheet/.test(SRC),
-    'rate prompt would stack under the theme notice');
+  assert.ok(/const rateBlocked=[^;]*\|\|themeNoticeVisible/.test(SRC),
+    'rating prompt would cover the theme notice');
   assert.ok(has("if(choice==='dark') setThemePref('dark');"), '"Switch back to dark" must actually switch');
 });
 

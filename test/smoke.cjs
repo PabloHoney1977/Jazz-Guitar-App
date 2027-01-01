@@ -1113,6 +1113,45 @@ const IPHONE14 = {
       await ctx.close();
     });
 
+    await test('Test 32: streak-card Unlock Pro opens the paywall; rating uses the native prompt', async () => {
+      const d = new Date(Date.now() - 864e5);
+      const yday = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+      const { page, ctx, jsErrors } = await freshPage({
+        storage: { 'jg-level': 'essentials', 'jg-viewMode': 'guide', 'jg-streak': '6', 'jg-last-practice': yday },
+        initScript: () => {
+          window.__reviews = 0;
+          window.Capacitor = {
+            isNativePlatform: () => true, getPlatform: () => 'ios',
+            Plugins: { InAppReview: { requestReview: async () => { window.__reviews++; } } },
+          };
+        },
+      });
+      // Ticking any checklist item counts as practice → day 7 → milestone card.
+      const streakIs7 = () => page.evaluate(() => localStorage.getItem('jg-streak') === '7');
+      await page.locator('button', { hasText: /Start →|Jump back in/ }).first().click();
+      await page.waitForTimeout(400);
+      const rows = page.locator('li');
+      for (let i = 0; i < await rows.count() && !(await streakIs7()); i++) {
+        await rows.nth(i).click({ timeout: 800 }).catch(() => {});
+        await page.waitForTimeout(60);
+      }
+      ok('practising on day 7 shows the milestone card', await streakIs7());
+      await page.waitForTimeout(2000);
+      ok('rating prompt waits while the card is up', (await page.evaluate(() => window.__reviews)) === 0);
+      await page.locator('button', { hasText: /Unlock Pro — .* once/ }).click({ timeout: 2000 }).catch(() => {});
+      await page.waitForTimeout(300);
+      const body = await page.evaluate(() => document.body.innerText);
+      ok('streak-card Unlock Pro opens the paywall', body.includes('One-time purchase · no subscription'));
+      await page.waitForTimeout(1500);
+      ok('rating prompt waits while the paywall is up', (await page.evaluate(() => window.__reviews)) === 0);
+      await page.locator('button', { hasText: 'Maybe later' }).click();
+      await page.waitForTimeout(1700);
+      ok('native rating prompt fires once, then stays quiet', (await page.evaluate(() => window.__reviews)) === 1);
+      ok('no question of ours before it', !/Enjoying/.test(await page.evaluate(() => document.body.innerText)));
+      ok('no JS errors', jsErrors.filter(e => !isNoise(e)).length === 0, jsErrors.join(' | '));
+      await ctx.close();
+    });
+
     await test('Test 29: paywall shows the store price, not a hardcoded fallback', async () => {
       const { page, ctx, jsErrors } = await freshPage({
         storage: { 'jg-level': 'essentials', 'jg-ear-intro': '1' },
