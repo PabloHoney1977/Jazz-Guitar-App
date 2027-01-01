@@ -51,7 +51,7 @@ test('dismissing it is remembered, so it cannot nag', () => {
 });
 
 test('it never stacks with another sheet or a tour', () => {
-  assert.ok(/const rateBlocked=[^;]*\|\|renameNotice/.test(SRC),
+  assert.ok(/const screenBusy=[^;]*\|\|renameNotice/.test(SRC),
     'the rating prompt would cover the rename notice');
   assert.ok(has('renameNotice&&!showOnboard&&overviewStep===null'),
     'the notice must not cover onboarding or the first-run tour');

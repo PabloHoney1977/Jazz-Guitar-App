@@ -31,46 +31,78 @@ function liveStreak(raw,last){
   return 0;
 }
 
-// ── Capacitor Local Notifications ─────────────────────────────────────
-// All calls are silent no-ops in the browser (Capacitor bridge not present).
-// In the native iOS/Android app, schedules a daily 7 pm reminder that
-// automatically reschedules each time the user practices.
+// ── Practice reminders (Capacitor Local Notifications) ───────────────
+// Silent no-ops in the browser (no Capacitor bridge). Opt-in: nothing is
+// scheduled until the person picks a time. `jg-reminder` holds 'HH:MM', 'off',
+// or nothing while undecided.
+// Every launch and every practice replaces the whole plan, which is at most
+// three notifications: the next daily one, then one 3 and one 7 days after the
+// app was last opened. After that it goes quiet.
+const REMINDER_KEY='jg-reminder';
+const isReminderTime=t=>/^([01]\d|2[0-3]):[0-5]\d$/.test(t||'');
 const Notif=(()=>{
-  const ID=42;           // stable notification ID — always cancel/replace this slot
+  const DAILY=42,BACK3=43,BACK7=44;  // stable IDs, so a new plan replaces the old
   const CH='jgl_streak'; // Android channel (ignored on iOS)
   function plug(){return window?.Capacitor?.Plugins?.LocalNotifications||null;}
+  const available=()=>!!plug();
+  async function permission(){
+    const P=plug();if(!P)return 'unavailable';
+    try{return (await P.checkPermissions()).display;}catch(ex){return 'unavailable';}
+  }
   async function requestPermission(){
     const P=plug();if(!P)return false;
     try{const{display}=await P.requestPermissions();return display==='granted';}catch(ex){return false;}
   }
-  // When the reminder should fire. If today's practice is already done the
-  // next reminder belongs to TOMORROW — firing "practice today" at 7 pm on a
-  // day the user already practised nags exactly the people keeping the streak.
-  // Otherwise: 7 pm today, or tomorrow if 7 pm has already passed.
-  function reminderTime(practicedToday,now=new Date()){
-    const at=new Date(now);at.setHours(19,0,0,0);
-    if(practicedToday||at<=now)at.setDate(at.getDate()+1);
-    return at;
+  function onDay(now,plusDays,time){
+    const[h,m]=time.split(':').map(Number);
+    const d=new Date(now);d.setDate(d.getDate()+plusDays);d.setHours(h,m,0,0);return d;
   }
-  async function schedule(streak,practicedToday=false){
-    const P=plug();if(!P)return;
-    try{
-      // Android channel creation (no-op on iOS)
-      await P.createChannel?.({id:CH,name:'Practice reminders',importance:3});
-      // Replace any existing reminder
-      await P.cancel({notifications:[{id:ID}]});
-      const at=reminderTime(practicedToday);
-      const body=streak>0?`${streak}-day streak — practice today to keep it going`:'Your daily jazz practice is waiting';
-      await P.schedule({notifications:[{id:ID,title:'🎸 Archtone',body,
-        schedule:{at,allowWhileIdle:true},channelId:CH}]});
-    }catch(ex){}
+  // Pure, so the tests can walk a calendar through it.
+  function plan({streak,lastPractice,time,now=new Date()}){
+    // Practised today → the next one belongs to tomorrow. Never ask for
+    // something they've already done.
+    const practicedToday=lastPractice===localDateStr(now.getTime());
+    let daily=onDay(now,0,time);
+    if(practicedToday||daily<=now)daily=onDay(now,1,time);
+    // Only promise a streak that will still be alive when this fires. Same rule
+    // as markPracticed: yesterday, or one grace day on a streak of 3+.
+    const agoAt=n=>localDateStr(onDay(daily,-n,'12:00').getTime());
+    const alive=streak>0&&(lastPractice===agoAt(1)||(lastPractice===agoAt(2)&&streak>=3));
+    const body=!alive?'Five minutes of jazz guitar today? One chord is enough.'
+      :streak===1?'Yesterday was day 1. Five minutes today makes it two.'
+      :streak+' days in a row. Five minutes today keeps it going.';
+    return[
+      {id:DAILY,at:daily,body},
+      {id:BACK3,at:onDay(now,3,time),body:'Pick up where you left off. One chord is enough to get going again.'},
+      {id:BACK7,at:onDay(now,7,time),body:'It’s been a week. Your progress is saved, and five minutes is plenty.'},
+    ];
   }
-  async function cancel(){
-    const P=plug();if(!P)return;
-    try{await P.cancel({notifications:[{id:ID}]});}catch(ex){}
+  let queue=Promise.resolve(); // one plan at a time, so an older one can't land last
+  function sync(streak,lastPractice){
+    const P=plug();if(!P)return queue;
+    queue=queue.then(async()=>{
+      try{
+        await P.cancel({notifications:[DAILY,BACK3,BACK7].map(id=>({id}))});
+        const time=safeLS(REMINDER_KEY,'');
+        if(!isReminderTime(time))return;
+        try{await P.createChannel?.({id:CH,name:'Practice reminders',importance:3});}catch(ex){} // Android only
+        await P.schedule({notifications:plan({streak,lastPractice,time}).map(n=>({
+          id:n.id,title:'🎸 Archtone',body:n.body,channelId:CH,
+          // A reminder can be a few minutes off. Asking for an exact alarm makes
+          // newer plugin versions open Android's settings on every schedule.
+          isExactNotification:false,
+          schedule:{at:n.at,allowWhileIdle:true}}))});
+      }catch(ex){}
+    });
+    return queue;
   }
-  return{requestPermission,schedule,cancel,reminderTime};
+  return{available,permission,requestPermission,plan,sync};
 })();
+// '19:00' → '7:00 PM' or '19:00', whichever the phone uses.
+function fmtReminder(t){
+  const[h,m]=t.split(':').map(Number);
+  return new Date(2000,0,1,h,m).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+}
 
 // ── Streak share card ─────────────────────────────────────────────────
 // A 1080×1080 PNG drawn on a canvas from data already on the phone (streak,
@@ -1454,8 +1486,70 @@ function attachPedalListener(cb){
   };
 }
 
+// ── ReminderSheet ────────────────────────────────────────────────────
+// Offered once after a first real practice, and always available in the ···
+// menu. The phone's own permission box only appears after they pick a time, so
+// a "Not now" here never burns the single chance iOS gives to ask.
+function ReminderSheet({fromMenu,current,onSave,onOff,onClose}){
+  const [time,setTime]=useState(isReminderTime(current)?current:'19:00');
+  const [state,setState]=useState(''); // '' | 'saving' | 'denied'
+  const valid=isReminderTime(time);
+  async function save(){
+    setState('saving');
+    if(!await onSave(time)) setState('denied');
+  }
+  const ghost={width:'100%',padding:'12px',borderRadius:10,cursor:'pointer',fontFamily:UI_FONT,
+    fontSize:'0.88rem',fontWeight:600,background:'transparent',border:'1px solid '+BORDER,
+    color:HINT,minHeight:44,marginTop:10};
+  return e(React.Fragment,null,
+    e('div',{onClick:onClose,style:{position:'fixed',inset:0,zIndex:299,background:'rgba(0,0,0,0.5)'}}),
+    e('div',{'data-test':'reminder-sheet',role:'dialog','aria-label':'Practice reminder',style:{position:'fixed',bottom:0,left:0,right:0,zIndex:300,
+      background:BG2,borderRadius:'16px 16px 0 0',
+      border:'1px solid '+BORDER,padding:'20px 20px calc(24px + var(--sa-bottom))',
+      boxShadow:'0 -8px 32px rgba(0,0,0,0.55)',maxHeight:'80vh',overflowY:'auto'}},
+      e('div',{style:{width:40,height:4,background:BORDER,borderRadius:2,margin:'0 auto 18px'}}),
+      e('div',{style:{fontFamily:SERIF,fontSize:'1.15rem',fontWeight:700,
+        color:'var(--scale-name)',textAlign:'center',marginBottom:8}},
+        fromMenu?'Practice reminder':'That counts as today’s practice'),
+      e('div',{style:{fontSize:'0.84rem',color:'var(--txt)',textAlign:'center',
+        marginBottom:16,fontFamily:UI_FONT,lineHeight:1.55,padding:'0 8px'}},
+        fromMenu?'When should Archtone remind you to play?':'Want a reminder tomorrow? Pick a time that suits you.'),
+      e('div',{role:'radiogroup','aria-label':'Reminder time',
+        style:{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:6,marginBottom:10}},
+        [['08:00','Morning'],['12:30','Midday'],['19:00','Evening']].map(([t,lbl])=>{
+          const on=time===t;
+          return e('button',{key:t,role:'radio','aria-checked':on?'true':'false',onClick:()=>setTime(t),
+            style:{padding:'10px 4px',borderRadius:10,cursor:'pointer',fontFamily:UI_FONT,
+              fontSize:'0.88rem',fontWeight:on?700:600,textAlign:'center',minHeight:52,lineHeight:1.35,
+              border:'1px solid '+(on?GOLD:BORDER),background:on?'var(--bg)':'transparent',
+              color:on?GOLD_TXT:'var(--txt)'}},lbl,e('br'),
+            e('span',{style:{fontSize:'0.76rem',fontWeight:400}},fmtReminder(t)));
+        })),
+      e('label',{style:{display:'flex',alignItems:'center',justifyContent:'center',gap:10,marginBottom:16,
+        fontFamily:UI_FONT,fontSize:'0.84rem',color:'var(--txt)'}},'Another time',
+        e('input',{type:'time',value:time,onChange:ev=>setTime(ev.target.value),
+          style:{fontFamily:UI_FONT,fontSize:'1rem',padding:'8px 10px',borderRadius:8,minHeight:44,
+            border:'1px solid '+BORDER,background:'var(--bg)',color:'var(--txt)',
+            colorScheme:document.documentElement.dataset.theme==='light'?'light':'dark'}})),
+      state==='denied'?e('div',{role:'alert',style:{fontSize:'0.8rem',color:A_WARN,textAlign:'center',
+        marginBottom:12,fontFamily:UI_FONT,lineHeight:1.5}},
+        'Notifications are turned off for Archtone. Turn them on in your phone’s Settings, then try again.'):null,
+      e('button',{onClick:save,disabled:!valid||state==='saving',style:{
+        width:'100%',padding:'15px',borderRadius:10,cursor:'pointer',
+        fontFamily:UI_FONT,fontSize:'1rem',fontWeight:700,opacity:valid?1:0.5,
+        background:GOLD,border:'none',color:'#07070f',minHeight:54}},
+        valid?'Remind me at '+fmtReminder(time):'Pick a time'),
+      e('div',{style:{fontSize:'0.74rem',color:HINT,textAlign:'center',marginTop:8,fontFamily:UI_FONT,lineHeight:1.5}},
+        'Never more than one a day.'+(fromMenu?'':' You can change it in the ··· menu.')),
+      fromMenu&&isReminderTime(current)
+        ?e('button',{onClick:onOff,style:ghost},'Turn off reminders')
+        :e('button',{onClick:onClose,style:ghost},'Not now')
+    )
+  );
+}
+
 // ── AboutSheet ────────────────────────────────────────────────────────
-function AboutSheet({onClose,level,onRestore,onOverview,onPageTour,themePref,onThemePref,streak,onShareStreak}){
+function AboutSheet({onClose,level,onRestore,onOverview,onPageTour,themePref,onThemePref,streak,onShareStreak,reminder,onReminder}){
   const [restored,setRestored]=React.useState(null); // null = untried, true/false = result
   const [pedalSeen,setPedalSeen]=React.useState(null);
   // Report the real outcome — claiming "restored ✓" after a failed lookup sends
@@ -1505,6 +1599,12 @@ function AboutSheet({onClose,level,onRestore,onOverview,onPageTour,themePref,onT
           border:'1px solid '+GOLD+'88',background:'var(--bg)',color:GOLD_TXT,
           marginBottom:10,minHeight:44}},
         e(ShareIcon),'Share my '+streak+'-day streak'):null,
+      onReminder?e('button',{'data-test':'menu-reminder',onClick:onReminder,
+        style:{width:'100%',padding:'14px',borderRadius:10,cursor:'pointer',
+          fontFamily:UI_FONT,fontSize:'0.95rem',fontWeight:700,textAlign:'center',
+          border:'1px solid '+BORDER,background:'var(--bg)',color:'var(--txt)',
+          marginBottom:10,minHeight:44}},
+        'Practice reminder: '+(isReminderTime(reminder)?fmtReminder(reminder):'off')):null,
       onPageTour?e('button',{onClick:onPageTour,
         style:{width:'100%',padding:'14px',borderRadius:10,cursor:'pointer',
           fontFamily:UI_FONT,fontSize:'0.95rem',fontWeight:700,textAlign:'center',
@@ -6325,6 +6425,9 @@ function App(){
   const [streakAnim,setStreakAnim]=useState(false);
   const [streakAnimPending,setStreakAnimPending]=useState(false);
   const [streakMilestone,setStreakMilestone]=useState(null); // day count at which milestone fires
+  const [reminder,setReminder]=useState(()=>safeLS(REMINDER_KEY,''));
+  const [reminderPending,setReminderPending]=useState(false); // the offer is waiting for a quiet moment
+  const [reminderSheet,setReminderSheet]=useState(null);      // null | 'ask' | 'menu'
   const [ratePending,setRatePending]=useState(false); // a rating ask is waiting for a quiet moment
 
   // ── Android hardware / gesture back ────────────────────────────────
@@ -6341,6 +6444,7 @@ function App(){
     if(themeNoticeVisible){closeThemeNotice('keep');return true;}
     if(popTerm){setPopTerm(null);return true;}
     if(upgradeSheet){setUpgradeSheet(null);return true;}
+    if(reminderSheet){setReminderSheet(null);return true;}
     if(aboutOpen){setAboutOpen(false);return true;}
     if(streakMilestone){setStreakMilestone(null);return true;}
     if(keyOpen){setKeyOpen(false);return true;}
@@ -6396,10 +6500,42 @@ function App(){
     if(daysSinceAsk<60) return;
     setRatePending(true);
   }
-  // Hold the ask until nothing else is on screen and the band has stopped, so
-  // it never covers the streak card, a sheet or someone mid-chorus.
-  const rateBlocked=iiviPlaying||!!streakMilestone||!!upgradeSheet||aboutOpen||renameNotice
+  // Offer a reminder after a first real practice: a play-along, an ear-training
+  // round or a finished Guide stage (not the first ticked checkbox, which is
+  // thirty seconds in). Most people who leave do so before day 3, which is when
+  // this used to be asked. "Not now" gets one more try, on a 3-day streak.
+  function queueReminderAsk(){
+    if(!Notif.available()||safeLS(REMINDER_KEY,'')) return;
+    const asks=safeInt(safeLS('jg-reminder-asks','0'));
+    const streakNow=safeInt(safeLS('jg-streak','0'));
+    if(asks===0||(asks===1&&streakNow>=3&&safeLS('jg-reminder-last-ask','')!==localDateStr()))
+      setReminderPending(true);
+  }
+  // Hold both asks until nothing else is on screen and the band has stopped, so
+  // neither covers the streak card, a sheet or someone mid-chorus.
+  const screenBusy=iiviPlaying||!!streakMilestone||!!upgradeSheet||aboutOpen||renameNotice
     ||themeNoticeVisible||showOnboard||overviewStep!==null||pageTourStep!==null;
+  const rateBlocked=screenBusy||reminderPending||!!reminderSheet; // one ask at a time
+  useEffect(()=>{
+    if(!reminderPending||screenBusy) return;
+    const t=setTimeout(()=>{
+      setReminderPending(false);
+      safeLSSet('jg-reminder-asks',safeInt(safeLS('jg-reminder-asks','0'))+1);
+      safeLSSet('jg-reminder-last-ask',localDateStr());
+      track('reminder.offered',{streak});
+      setReminderSheet('ask');
+    },2000);
+    return ()=>clearTimeout(t);
+  },[reminderPending,screenBusy]); // eslint-disable-line react-hooks/exhaustive-deps
+  function saveReminder(v){safeLSSet(REMINDER_KEY,v);setReminder(v);return Notif.sync(streak,lastPracticeDay);}
+  async function turnOnReminder(time){
+    const ok=await Notif.requestPermission();
+    track('reminder.chosen',{time,granted:ok,from:reminderSheet});
+    if(!ok) return false;
+    await saveReminder(time);
+    setReminderSheet(null);
+    return true;
+  }
   useEffect(()=>{
     if(!ratePending||rateBlocked) return;
     const t=setTimeout(()=>{
@@ -6437,23 +6573,26 @@ function App(){
       setStreakAnim(true);
       setTimeout(()=>setStreakAnim(false),900);
     }
-    // Schedule tomorrow's reminder (request permission at day 3 when user is invested)
-    // (practicedToday=true → tomorrow's slot, never 7 pm today)
-    if(newStreak===3){Notif.requestPermission().then(()=>Notif.schedule(newStreak,true));}
-    else{Notif.schedule(newStreak,true);}
+    Notif.sync(newStreak,today);
   }
 
-  // On mount: expire a lapsed streak, then queue the reminder if one is at risk
-  // (or cancel it if today's practice is already done). Persisting the expiry
-  // here keeps localStorage honest for the next launch and stops the reminder
-  // nagging about a streak that has already been lost.
+  // On mount: expire a lapsed streak (persisting it keeps localStorage honest
+  // for the next launch), then lay out reminders afresh from today.
   useEffect(()=>{
     const last=safeLS('jg-last-practice','');
     const s=liveStreak(safeInt(safeLS('jg-streak','0')),last);
     if(s===0) safeLSSet('jg-streak',0);
-    if(last===localDateStr()){Notif.cancel();}
-    else if(s>0){Notif.schedule(s);}
-    else{Notif.cancel();}
+    if(!Notif.available()) return;
+    (async()=>{
+      // People from before this setting existed were asked on their 3-day
+      // streak and then reminded at 7 pm. Keep whatever they answered.
+      if(!safeLS(REMINDER_KEY,'')&&safeInt(safeLS('jg-best-streak','0'))>=3){
+        const p=await Notif.permission();
+        const v=p==='granted'?'19:00':p==='denied'?'off':'';
+        if(v){safeLSSet(REMINDER_KEY,v);setReminder(v);}
+      }
+      Notif.sync(s,last);
+    })();
   },[]);
 
   // Bluetooth page-turner pedal support
@@ -6758,7 +6897,7 @@ function App(){
     viewMode==='iivi'?e(IIVIView,{keyIdx:key,dotMode,setDotMode,level:effectiveLevel,profile:onboardProfile,onPlayStateChange:setIiviPlaying,pedalRef:iiviPedalRef,onUpgrade:showUpgrade,
       onPracticed:()=>{
         setPlaySessions(s=>{const ns=s+1;safeLSSet('jg-play-sessions',ns);return ns;});
-        markPracticed();
+        markPracticed();queueReminderAsk();
       }}):null,
 
     // ── CUSTOM CHORD VIEW ────────────────────────────────────────────
@@ -6766,10 +6905,10 @@ function App(){
 
     // ── GUIDE / PATH VIEW ────────────────────────────────────────────
     viewMode==='guide'?e(GuideView,{openPreset,level:effectiveLevel,profile:onboardProfile,streak,lastPracticeDay,bestStreak,onUpgrade:showUpgrade,onPracticed:markPracticed,
-      onStageDone:n=>{if(n===RATE_STAGES)queueRateAsk();}}):null,
+      onStageDone:n=>{queueReminderAsk();if(n===RATE_STAGES)queueRateAsk();}}):null,
 
     // ── TRAIN HUB (Ear + Fretboard) ──────────────────────────────────
-    viewMode==='quiz'?e(TrainView,{level:effectiveLevel,profile:onboardProfile,onPracticed:markPracticed,onUpgrade:showUpgrade,pedalRef:earPedalRef}):null,
+    viewMode==='quiz'?e(TrainView,{level:effectiveLevel,profile:onboardProfile,onPracticed:()=>{markPracticed();queueReminderAsk();},onUpgrade:showUpgrade,pedalRef:earPedalRef}):null,
 
     // ── DIATONIC VIEW ────────────────────────────────────────────────
     viewMode==='diatonic'?e('div',null,
@@ -6954,7 +7093,11 @@ function App(){
           ?'You’re offline, so your purchase can’t be checked right now. Reconnect and tap Restore again.'
           :'No previous purchase found on this '+STORE_ACCOUNT+'.');}}):null,
     audioDiag?e(AudioDiagSheet,{onClose:()=>setAudioDiag(false)}):null,
+    reminderSheet?e(ReminderSheet,{fromMenu:reminderSheet==='menu',current:reminder,onSave:turnOnReminder,
+      onOff:()=>{track('reminder.off');saveReminder('off');setReminderSheet(null);},
+      onClose:()=>setReminderSheet(null)}):null,
     aboutOpen?e(AboutSheet,{onClose:()=>setAboutOpen(false),level,onRestore:doRestore,
+      reminder,onReminder:Notif.available()?()=>{setAboutOpen(false);setReminderSheet('menu');}:null,
       streak,onShareStreak:()=>{setAboutOpen(false);shareStreak('menu');},
       themePref,onThemePref:p=>{setThemePref(p);track('theme.pref',{pref:p});},
       onPageTour:PAGE_TOURS[viewMode]?()=>{setAboutOpen(false);setPageTourStep(0);setPageTourId(viewMode);}:null,

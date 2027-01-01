@@ -1157,6 +1157,80 @@ const IPHONE14 = {
       await ctx.close();
     });
 
+    await test('Test 33: practice reminder — offered after a finished stage, editable in the menu', async () => {
+      const phone = () => {
+        const N = window.__n = { asked: 0, grant: !sessionStorage.deny, pending: {} };
+        window.Capacitor = {
+          isNativePlatform: () => true, getPlatform: () => 'ios',
+          Plugins: { LocalNotifications: {
+            checkPermissions: async () => ({ display: sessionStorage.perm || 'prompt' }),
+            requestPermissions: async () => { N.asked++; return { display: N.grant ? 'granted' : 'denied' }; },
+            createChannel: async () => {},
+            cancel: async ({ notifications }) => notifications.forEach(n => delete N.pending[n.id]),
+            schedule: async ({ notifications }) => notifications.forEach(n => { N.pending[n.id] = n; }),
+          } },
+        };
+      };
+      const sheet = (p) => p.locator('[data-test="reminder-sheet"]');
+      const state = (p) => p.evaluate(() => ({ asked: window.__n.asked, n: Object.keys(window.__n.pending).length, saved: localStorage.getItem('jg-reminder') }));
+      const finishStage = async (p) => {
+        await p.locator('button', { hasText: /Start →|Jump back in/ }).first().click();
+        await p.waitForTimeout(300);
+        await p.locator('button', { hasText: /got this/i }).first().click();
+      };
+      const openMenu = (p) => p.locator('button[aria-label*="menu" i]').first().click();
+
+      const { page, ctx, jsErrors } = await freshPage({ storage: { 'jg-level': 'essentials', 'jg-viewMode': 'guide' }, initScript: phone });
+      await finishStage(page);
+      await sheet(page).waitFor({ timeout: 4000 }).catch(() => {});
+      ok('offered after the first finished stage', await sheet(page).count() === 1);
+      ok('the phone permission box has not been used yet', (await state(page)).asked === 0);
+      await page.screenshot({ path: path.join(SHOTS_DIR, 'reminder-sheet.png') });
+      await sheet(page).getByRole('radio', { name: /Morning/ }).click();
+      await sheet(page).locator('button', { hasText: /^Remind me at 8:00/ }).click();
+      await page.waitForTimeout(300);
+      let st = await state(page);
+      ok('choosing a time asks once, saves it and schedules', st.asked === 1 && st.saved === '08:00' && st.n === 3, JSON.stringify(st));
+      ok('sheet closes', await sheet(page).count() === 0);
+      await openMenu(page);
+      const row = page.locator('[data-test="menu-reminder"]');
+      ok('menu shows the time', /8:00/.test(await row.textContent()));
+      await row.click();
+      await sheet(page).locator('button', { hasText: 'Turn off reminders' }).click();
+      await page.waitForTimeout(200);
+      st = await state(page);
+      ok('turning it off clears everything', st.saved === 'off' && st.n === 0, JSON.stringify(st));
+      ok('no JS errors', jsErrors.filter(e => !isNoise(e)).length === 0, jsErrors.join(' | '));
+      await ctx.close();
+
+      // Not now: no permission box, and no second offer the same day.
+      const b = await freshPage({ storage: { 'jg-level': 'essentials', 'jg-viewMode': 'guide' }, initScript: phone });
+      await finishStage(b.page);
+      await sheet(b.page).locator('button', { hasText: 'Not now' }).click({ timeout: 4000 });
+      await finishStage(b.page);
+      await b.page.waitForTimeout(2600);
+      st = await state(b.page);
+      ok('"Not now" is respected', await sheet(b.page).count() === 0 && st.asked === 0 && !st.saved, JSON.stringify(st));
+      // Notifications blocked at phone level → say so, don't pretend.
+      await b.page.evaluate(() => { window.__n.grant = false; });
+      await openMenu(b.page);
+      await b.page.locator('[data-test="menu-reminder"]').click();
+      await sheet(b.page).locator('button', { hasText: /^Remind me at/ }).click();
+      await b.page.waitForTimeout(200);
+      ok('blocked notifications are explained', /turned off for Archtone/.test(await sheet(b.page).textContent()));
+      ok('and nothing is saved as on', !(await state(b.page)).saved);
+      await b.ctx.close();
+
+      // Someone already getting the old 7 pm reminder keeps it, unasked.
+      const c = await freshPage({ storage: { 'jg-best-streak': '5' }, initScript: phone });
+      await c.page.evaluate(() => { sessionStorage.perm = 'granted'; });
+      await c.page.reload();
+      await c.page.waitForTimeout(600);
+      st = await state(c.page);
+      ok('existing reminder users keep 7 pm', st.saved === '19:00' && st.n === 3 && st.asked === 0, JSON.stringify(st));
+      await c.ctx.close();
+    });
+
     await test('Test 29: paywall shows the store price, not a hardcoded fallback', async () => {
       const { page, ctx, jsErrors } = await freshPage({
         storage: { 'jg-level': 'essentials', 'jg-ear-intro': '1' },

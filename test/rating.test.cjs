@@ -15,8 +15,9 @@ test('no question of ours comes before the store rating prompt', () => {
 });
 
 test('the rating ask waits for a quiet moment and has a cooldown', () => {
-  const m = SRC.match(/const rateBlocked=([^;]*);/);
-  assert.ok(m, 'rateBlocked missing');
+  const m = SRC.match(/const screenBusy=([^;]*);/);
+  assert.ok(m, 'screenBusy missing');
+  assert.ok(SRC.includes('const rateBlocked=screenBusy||reminderPending||!!reminderSheet'), 'must not stack with the reminder offer');
   for (const k of ['iiviPlaying', 'streakMilestone', 'upgradeSheet', 'showOnboard', 'overviewStep'])
     assert.ok(m[1].includes(k), `rating prompt could cover: ${k}`);
   assert.ok(SRC.includes('if(daysSinceAsk<60) return;'), '60-day cooldown missing');
